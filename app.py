@@ -1,156 +1,104 @@
-import streamlit as st
-import pandas as pd
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
+import os
 from io import BytesIO
-from pathlib import Path
-import re
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, Table
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.lib.utils import ImageReader
-from xml.sax.saxutils import escape
-from docx import Document
-from docx.shared import Inches
+from flask import Flask, render_template_string, request, redirect, url_for, session, send_file, abort
+from authlib.integrations.flask_client import OAuth
+from werkzeug.middleware.proxy_fix import ProxyFix
+import pandas as pd
+from analysis_engine import load_file, summarize, report, chart
+import base64
 
-st.set_page_config(page_title="Prism | Data Studio", page_icon="◈", layout="wide")
-st.markdown("""<style>
-.stApp{background:radial-gradient(ellipse at 85% 0%,#292064 0%,#10162e 40%,#090e20 85%);color:#f1f4ff}
-.hero{padding:2rem;border:1px solid #7467c9;border-radius:24px;background:linear-gradient(135deg,#20294d,#342663);box-shadow:0 16px 50px #080b22;perspective:800px}
-.hero h1{font-size:clamp(2rem,5vw,4rem);margin:0;background:linear-gradient(90deg,#fff,#a5b4fc,#d8b4fe);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
-.hero p{color:#d5dafa;font-size:1.1rem}
-.hero{position:relative;overflow:hidden;min-height:180px}
-.hero:after{content:"";position:absolute;right:-35px;top:-65px;width:210px;height:210px;border:1px solid #a99aff;border-radius:40px;transform:rotate(32deg) rotateX(35deg);box-shadow:0 0 40px #9278ff55;pointer-events:none}
-.cube{float:right;font-size:4rem;transform:rotate(-12deg);color:#b4a2ff;text-shadow:6px 7px 0 #5944ac,12px 14px 20px #080b22;animation:float 4s ease-in-out infinite}
-@keyframes float{0%,100%{transform:translateY(0) rotate(-12deg)}50%{transform:translateY(-12px) rotate(4deg)}}
-@media(prefers-reduced-motion:reduce){.cube{animation:none}}
-[data-testid="stFileUploader"],[data-testid="stTextArea"]{border-radius:16px}
-[data-testid="stFileUploader"] section{background:#1b2543;border:1px dashed #9282e8;border-radius:18px}
-.stButton button,.stDownloadButton button{border-radius:12px}
-[data-testid="stSidebar"]{background:#121a32}
-</style><div class="hero"><span class="cube">◈</span><h1>Prism Data Studio</h1><p>Turn your own spreadsheets into visual, downloadable reports.</p></div>""", unsafe_allow_html=True)
+app = Flask(__name__)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
+app.secret_key = os.environ.get("SESSION_SECRET") or os.urandom(32)
+app.config.update(MAX_CONTENT_LENGTH=21*1024*1024, SESSION_COOKIE_HTTPONLY=True,
+                  SESSION_COOKIE_SECURE=os.environ.get("LOCAL_DEV") != "1",
+                  SESSION_COOKIE_SAMESITE="Lax")
+oauth = OAuth(app)
+if os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET"):
+    oauth.register("google", client_id=os.environ["GOOGLE_CLIENT_ID"], client_secret=os.environ["GOOGLE_CLIENT_SECRET"],
+                   server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
+                   client_kwargs={"scope":"openid email profile"})
+if os.getenv("GITHUB_CLIENT_ID") and os.getenv("GITHUB_CLIENT_SECRET"):
+    oauth.register("github", client_id=os.environ["GITHUB_CLIENT_ID"], client_secret=os.environ["GITHUB_CLIENT_SECRET"],
+                   authorize_url="https://github.com/login/oauth/authorize",
+                   access_token_url="https://github.com/login/oauth/access_token",
+                   api_base_url="https://api.github.com/", client_kwargs={"scope":"read:user user:email"})
 
-# Authentication requires an OIDC provider configured in Streamlit secrets.
-if not st.user.is_logged_in:
-    st.subheader("Sign in to continue")
-    st.write("Use your email identity to access your private analysis workspace.")
-    if st.button("Sign in with email provider", type="primary"):
-        try:
-            st.login()
-        except Exception:
-            st.error("Sign-in is not configured. Ask the administrator to configure the OIDC provider.")
-    st.stop()
-with st.sidebar:
-    st.write("Signed in:", st.user.get("email", "User"))
-    if st.button("Sign out"):
-        st.logout()
+PAGE = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prism Data Studio</title>
+<style>body{font-family:system-ui;background:radial-gradient(ellipse at top right,#423178,#11172f 50%,#090e20);color:#f3f4ff;min-height:100vh;margin:0}main{max-width:950px;margin:auto;padding:24px}.hero,.panel{background:linear-gradient(135deg,#252d50,#222047);border:1px solid #655c99;border-radius:22px;padding:24px;margin:18px 0;box-shadow:0 15px 40px #070a1c88}.hero h1{font-size:clamp(2rem,6vw,4rem);margin:0;color:#d9d1ff}.cube{float:right;font-size:4rem;color:#a995ff;text-shadow:6px 7px #54449a;transform:rotate(-12deg)}a,button{display:inline-block;background:#7864dc;color:white;border:0;border-radius:12px;padding:12px 18px;margin:6px 4px 6px 0;text-decoration:none;font-size:1rem;cursor:pointer}a.github{background:#30364a}input,textarea,select{box-sizing:border-box;max-width:100%;padding:12px;margin:8px 0;border-radius:10px;background:#141b34;color:white;border:1px solid #8177af}textarea{width:100%}table{border-collapse:collapse;display:block;overflow:auto}td,th{padding:8px;border:1px solid #655c99}img{max-width:100%}.muted{color:#c6c4de}form{margin:0}</style></head><body><main><div class="hero"><span class="cube">◈</span><h1>Prism Data Studio</h1><p>Analyze your spreadsheets. Visualize results. Export reports.</p></div>
+{% if error %}<p role="alert">{{error}}</p>{% endif %}
+{% if not user %}<div class="panel"><h2>Sign in to continue</h2><a href="/login/google">Continue with Google</a><a class="github" href="/login/github">Continue with GitHub</a></div>
+{% else %}<div class="panel"><p>Signed in: {{user}}</p><form action="/logout" method="post"><input type="hidden" name="csrf" value="{{csrf}}"><button>Sign out</button></form></div>
+<div class="panel"><h2>Analysis workspace</h2><form action="/analyze" method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{csrf}}"><label>Upload CSV or Excel (max 20 MB)<br><input type="file" name="file" accept=".csv,.xlsx,.xls" required></label><p><label>Optional analysis question<textarea name="question" placeholder="Total sales by region"></textarea></label></p><label>Report format <select name="format"><option>PDF</option><option>Word</option></select></label><br><button>Analyze data</button></form></div>
+{% if results %}<div class="panel"><h2>Results</h2><p>{{overview}}</p>{% for title,table,img in results %}<h3>{{title}}</h3>{{table|safe}}{% if img %}<img src="data:image/png;base64,{{img}}">{% endif %}{% endfor %}<p>To export, submit the analysis using your preferred format.</p></div>{% endif %}
+{% endif %}</main></body></html>"""
+def page(error=None, **kw):
+    import secrets
+    if "csrf" not in session: session["csrf"] = secrets.token_urlsafe(32)
+    return render_template_string(PAGE, user=session.get("user"), csrf=session["csrf"], error=error, **kw)
 
-def load_file(upload):
-    if upload.size > 20 * 1024 * 1024:
-        raise ValueError("Maximum file size is 20 MB.")
-    data = upload.getvalue()
-    if upload.name.lower().endswith(".csv"):
-        return pd.read_csv(BytesIO(data), nrows=100001)
-    return pd.read_excel(BytesIO(data), nrows=100001)
+def csrf_check():
+    import hmac
+    if not session.get("csrf") or not hmac.compare_digest(session["csrf"], request.form.get("csrf","")): abort(403)
 
-def summarize(df, question):
-    """Deterministic, local analysis. No invented labels or predictions."""
-    result = []
-    if not question.strip():
-        for col in df.columns:
-            s = df[col]
-            if pd.api.types.is_numeric_dtype(s):
-                result.append((str(col), s.describe().to_frame("value")))
-            else:
-                result.append((str(col), s.fillna("(missing)").astype(str).value_counts().head(15).to_frame("count")))
-        return result
-    q = question.casefold()
-    matched = [c for c in df.columns if str(c).casefold().replace("_"," ") in q]
-    if not matched:
-        raise ValueError("No column names matched. Include the exact column names in your question.")
-    numeric = [c for c in matched if pd.api.types.is_numeric_dtype(df[c])]
-    groups = [c for c in matched if c not in numeric]
-    if groups:
-        if numeric and any(w in q for w in ["sum","total","average","mean"]):
-            agg = "mean" if any(w in q for w in ["average","mean"]) else "sum"
-            table = df.groupby(groups, dropna=False)[numeric].agg(agg).reset_index()
-        else:
-            table = df.groupby(groups, dropna=False).size().reset_index(name="count")
-        result.append(("Requested grouping", table.head(100)))
-    else:
-        for c in numeric:
-            result.append((str(c), df[c].describe().to_frame("value")))
-    return result
+@app.get("/")
+def home(): return page()
 
-def chart(table):
-    numeric = table.select_dtypes(include="number")
-    if numeric.empty or table.empty:
-        return None
-    fig, ax = plt.subplots(figsize=(7, 3.5))
-    numeric.iloc[:15, :3].plot(kind="bar", ax=ax)
-    ax.set_xlabel("Record / category index")
-    fig.tight_layout()
-    buf = BytesIO()
-    fig.savefig(buf, format="png", dpi=140)
-    plt.close(fig)
-    return buf.getvalue()
+@app.get("/login/<provider>")
+def login(provider):
+    if provider not in ("google","github"): abort(404)
+    client = oauth.create_client(provider)
+    if not client: return page("This sign-in provider is not configured yet.")
+    return client.authorize_redirect(url_for("callback", provider=provider, _external=True))
 
-def report(df, filename, results, question, fmt):
-    out = BytesIO()
-    overview = f"{filename} | {len(df)} rows | {len(df.columns)} columns"
-    preview = df.head(5).fillna("").astype(str).to_string(index=False)
-    if fmt == "Word":
-        doc = Document()
-        doc.add_heading("Prism Data Analysis", 0)
-        doc.add_paragraph(overview)
-        doc.add_heading("Dataset preview", 1)
-        doc.add_paragraph(preview)
-        doc.add_heading("Requested analysis", 1)
-        doc.add_paragraph(question or "Automatic analysis")
-        for title, table in results:
-            doc.add_heading(title, 2)
-            doc.add_paragraph(table.to_string(index=True)[:12000])
-            img = chart(table)
-            if img:
-                doc.add_picture(BytesIO(img), width=Inches(6))
-        doc.save(out)
-    else:
-        styles = getSampleStyleSheet()
-        story = [Paragraph("Prism Data Analysis", styles["Title"]), Paragraph(escape(overview), styles["Normal"]), Spacer(1,12), Paragraph("Dataset preview", styles["Heading2"])]
-        # Text paragraphs wrap; preview limited to first 8 columns for readability.
-        for _, row in df.iloc[:5,:8].iterrows():
-            story.append(Paragraph(escape(" | ".join(f"{k}: {v}" for k,v in row.items()))[:1500], styles["Normal"]))
-        story += [Paragraph("Requested analysis", styles["Heading2"]), Paragraph(escape(question or "Automatic analysis"), styles["Normal"])]
-        for title, table in results:
-            story.append(Paragraph(escape(title), styles["Heading2"]))
-            for line in table.head(30).to_string().splitlines():
-                story.append(Paragraph(escape(line)[:180], styles["Code"]))
-            img = chart(table)
-            if img:
-                story.append(Image(BytesIO(img), width=450, height=225))
-        SimpleDocTemplate(out).build(story)
-    return out.getvalue()
-
-st.subheader("Your analysis workspace")
-upload = st.file_uploader("Upload a CSV or Excel file", type=["csv","xlsx","xls"])
-question = st.text_area("Specific analysis (optional)", placeholder="Example: count students by branch and grade. Use exact column names.")
-fmt = st.radio("Report format", ["PDF","Word"], horizontal=True)
-if st.button("Analyze data", type="primary", disabled=upload is None):
+@app.get("/auth/<provider>/callback")
+def callback(provider):
+    if provider not in ("google","github"): abort(404)
+    client = oauth.create_client(provider)
+    if not client: abort(400)
     try:
-        with st.spinner("Reading data and generating report..."):
-            df = load_file(upload)
-            if df.empty or len(df)>100000:
-                raise ValueError("Provide a nonempty dataset of at most 100,000 rows.")
-            results = summarize(df, question)
-            data = report(df, upload.name, results, question, fmt)
-        st.success("Analysis complete")
-        st.write(f"{len(df)} rows · {len(df.columns)} columns")
-        for title, table in results:
-            st.subheader(title)
-            st.dataframe(table)
-            img = chart(table)
-            if img:
-                st.image(img)
-        st.download_button("Download report", data, file_name="analysis."+("docx" if fmt=="Word" else "pdf"), mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document" if fmt=="Word" else "application/pdf")
+        token = client.authorize_access_token()
+        if provider == "google":
+            info = token.get("userinfo")
+            if not info or not info.get("sub"): raise ValueError("Missing identity")
+            ident = "google:" + str(info["sub"])
+            display = info.get("email") or info.get("name") or ident
+        else:
+            response = client.get("user", token=token)
+            response.raise_for_status()
+            info = response.json()
+            ident = "github:" + str(info["id"])
+            display = info.get("login") or ident
+        session.clear()
+        session["identity"] = ident
+        session["user"] = display
+        return redirect(url_for("home"))
+    except Exception:
+        return page("Sign-in failed. Please try again or contact the administrator."), 400
+
+@app.post("/logout")
+def logout():
+    csrf_check()
+    session.clear()
+    return redirect(url_for("home"))
+
+@app.post("/analyze")
+def analyze():
+    if not session.get("identity"): abort(401)
+    csrf_check()
+    f = request.files.get("file")
+    if not f or not f.filename or not f.filename.lower().endswith((".csv",".xlsx",".xls")):
+        return page("Please upload a CSV or Excel file."), 400
+    try:
+        df = load_file(f)
+        if df.empty or len(df)>100000: raise ValueError("Provide 1–100,000 rows.")
+        question = request.form.get("question","")[:2000]
+        results = summarize(df, question)
+        fmt = request.form.get("format","PDF")
+        data = report(df, f.filename, results, question, fmt)
+        return send_file(BytesIO(data), as_attachment=True, download_name="analysis."+("docx" if fmt=="Word" else "pdf"))
     except Exception as e:
-        st.error(f"Unable to analyze file: {e}")
+        return page("Unable to analyze file: "+str(e)), 400
+
+@app.get("/healthz")
+def health(): return "ok", 200
