@@ -10,10 +10,10 @@ from docx import Document
 from docx.shared import Inches
 
 def load_file(upload):
-    if len(upload.getvalue()) > 20 * 1024 * 1024:
+    data = upload.read(20 * 1024 * 1024 + 1)
+    if len(data) > 20 * 1024 * 1024:
         raise ValueError("Maximum file size is 20 MB.")
-    data = upload.getvalue()
-    if upload.name.lower().endswith(".csv"):
+    if upload.filename.lower().endswith(".csv"):
         return pd.read_csv(BytesIO(data), nrows=100001)
     return pd.read_excel(BytesIO(data), nrows=100001)
 
