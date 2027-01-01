@@ -19,8 +19,15 @@ st.markdown("""<style>
 .hero{padding:2rem;border:1px solid #7467c9;border-radius:24px;background:linear-gradient(135deg,#20294d,#342663);box-shadow:0 16px 50px #080b22;perspective:800px}
 .hero h1{font-size:clamp(2rem,5vw,4rem);margin:0;background:linear-gradient(90deg,#fff,#a5b4fc,#d8b4fe);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
 .hero p{color:#d5dafa;font-size:1.1rem}
-.cube{float:right;font-size:4rem;transform:rotate(-12deg);color:#b4a2ff;text-shadow:6px 7px 0 #5944ac,12px 14px 20px #080b22}
+.hero{position:relative;overflow:hidden;min-height:180px}
+.hero:after{content:"";position:absolute;right:-35px;top:-65px;width:210px;height:210px;border:1px solid #a99aff;border-radius:40px;transform:rotate(32deg) rotateX(35deg);box-shadow:0 0 40px #9278ff55;pointer-events:none}
+.cube{float:right;font-size:4rem;transform:rotate(-12deg);color:#b4a2ff;text-shadow:6px 7px 0 #5944ac,12px 14px 20px #080b22;animation:float 4s ease-in-out infinite}
+@keyframes float{0%,100%{transform:translateY(0) rotate(-12deg)}50%{transform:translateY(-12px) rotate(4deg)}}
+@media(prefers-reduced-motion:reduce){.cube{animation:none}}
 [data-testid="stFileUploader"],[data-testid="stTextArea"]{border-radius:16px}
+[data-testid="stFileUploader"] section{background:#1b2543;border:1px dashed #9282e8;border-radius:18px}
+.stButton button,.stDownloadButton button{border-radius:12px}
+[data-testid="stSidebar"]{background:#121a32}
 </style><div class="hero"><span class="cube">◈</span><h1>Prism Data Studio</h1><p>Turn your own spreadsheets into visual, downloadable reports.</p></div>""", unsafe_allow_html=True)
 
 # Authentication requires an OIDC provider configured in Streamlit secrets.
