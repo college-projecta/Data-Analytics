@@ -732,9 +732,20 @@ def report_many(datasets, question=""):
         story.append(PageBreak())
 
         story.append(Paragraph("9. Statistical evidence", styles["PrismH1"]))
-        evidence = _evidence_table(a)
-        story.append(_data_table(evidence, styles, max_rows=12, max_cols=3))
+        if not a["class_summary"].empty:
+            story.append(Paragraph("Group counts and proportions", styles["PrismH2"]))
+            story.append(_data_table(a["class_summary"], styles, max_rows=12, max_cols=3))
+        if not a["numeric_summary"].empty:
+            story.append(Paragraph("Numeric distribution statistics", styles["PrismH2"]))
+            story.append(_data_table(a["numeric_summary"], styles, max_rows=12, max_cols=9))
+        if not a["categorical_summary"].empty:
+            story.append(Paragraph("Most frequent category values", styles["PrismH2"]))
+            story.append(_data_table(a["categorical_summary"], styles, max_rows=10, max_cols=5))
+        if not a["correlation_summary"].empty:
+            story.append(Paragraph("Correlation coefficients", styles["PrismH2"]))
+            story.append(_data_table(a["correlation_summary"], styles, max_rows=10, max_cols=3))
         story.append(Paragraph("10. Evidence summary", styles["PrismH1"]))
+        evidence = _evidence_table(a)
         story.append(Paragraph(
             "The table below separates directly observed counts from statistical indicators and heuristic flags. Confidence labels describe the strength of the measurement, not the importance of a finding.",
             styles["PrismBody"]
