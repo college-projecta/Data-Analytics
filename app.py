@@ -52,7 +52,7 @@ main{max-width:1080px;margin:auto;padding:24px}.hero,.panel{background:linear-gr
 @keyframes float{0%,100%{transform:rotateY(-25deg) rotateZ(-12deg) translateY(0)}50%{transform:rotateY(25deg) rotateZ(8deg) translateY(-12px)}}
 label{display:block;font-weight:600;margin:12px 0 5px}input,textarea{font:inherit;width:100%;max-width:100%;border-radius:12px;padding:13px;background:#11182e;color:white;border:1px solid #8177af;margin:8px 0}
 textarea{min-height:110px;resize:vertical}button,.download{display:inline-block;font:inherit;font-weight:700;border-radius:12px;padding:13px 22px;background:linear-gradient(120deg,#8c70f4,#5c4bc0);color:white;border:0;cursor:pointer;text-decoration:none;margin:10px 0;box-shadow:0 8px 22px #08081788}
-button:disabled{opacity:.6;cursor:wait}.panel h2{margin-top:0}.status{margin:12px 0;padding:12px;border-radius:12px;background:#151b35;color:#d8d1ff;white-space:pre-wrap}.status.error{color:#ffc6c6;border:1px solid #b65a70}.status.success{color:#baf5d0;border:1px solid #478b71}
+button:disabled{opacity:.6;cursor:wait}.panel h2{margin-top:0}.status{margin:12px 0;padding:12px;border-radius:12px;background:#151b35;color:#d8d1ff;white-space:pre-wrap}.secondary{background:#242c49;box-shadow:none;border:1px solid #696b91}.status.error{color:#ffc6c6;border:1px solid #b65a70}.status.success{color:#baf5d0;border:1px solid #478b71}
 .results{margin-top:22px}.result-block{background:#141b34;border:1px solid #4e4a79;border-radius:16px;padding:16px;margin:16px 0;overflow:hidden}
 .table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.92rem}th,td{border:1px solid #454368;padding:9px;text-align:left;white-space:nowrap}th{background:#2a2c51}img.chart{display:block;width:100%;max-width:760px;height:auto;margin:12px auto;border-radius:12px;background:white;padding:8px}
 .download-area{padding:18px;border:1px solid #4b8e70;border-radius:16px;background:#142b2b;margin-top:20px}.download-area p{color:#caf6dc}
@@ -64,8 +64,8 @@ button:disabled{opacity:.6;cursor:wait}.panel h2{margin-top:0}.status{margin:12p
 <input type="hidden" name="csrf_token" id="csrfToken" value="{{ csrf_token }}">
 <label for="file">Choose a CSV, Excel, or ZIP file</label><input id="file" name="file" type="file" accept=".csv,.xlsx,.xls,.xlsm,.zip" required>
 <label for="question">What would you like to know? (optional)</label><textarea id="question" name="question" placeholder="Example: Show total sales by region, find the highest scoring class, or summarize the dataset."></textarea><label for="report_format">Download report as</label><select id="report_format" name="report_format"><option value="pdf" selected>PDF (default)</option><option value="docx">Word (.docx)</option></select>
-<p class="file-note">Uploaded files are processed in memory and never saved. A ZIP can contain multiple CSV/Excel files; all supported files are analyzed and included in one PDF report.</p>
-<button id="analyzeButton" type="submit">Analyze</button>
+<p class="file-note">Original files are processed in memory only. ZIP upload analyzes every supported CSV/Excel file and puts each file's results in one combined report.</p>
+<div class="actions"><button id="analyzeButton" type="submit">Analyze</button><button id="clearButton" class="secondary" type="button">Clear file</button></div>
 </form><div id="status" class="status" role="status" hidden></div>
 </section>
 <section id="results" class="panel results" hidden>
@@ -114,6 +114,25 @@ form.addEventListener('submit',async(event)=>{
   statusBox.className='status error';statusBox.textContent=error.message;
  }finally{btn.disabled=false;btn.textContent='Analyze';}
 });
+document.getElementById('clearButton').addEventListener('click',async()=>{
+ const clearButton=document.getElementById('clearButton');
+ clearButton.disabled=true;
+ try{
+  const token=document.getElementById('csrfToken').value;
+  const response=await fetch('/clear',{method:'POST',headers:{'X-CSRF-Token':token}});
+  const payload=await response.json().catch(()=>({ok:false}));
+  if(!response.ok||!payload.ok)throw new Error(payload.error||'Could not clear this session. Refresh the page and try again.');
+  form.reset();
+  results.hidden=true;
+  statusBox.hidden=true;
+  statusBox.textContent='';
+  document.getElementById('downloadArea').hidden=true;
+ }catch(error){
+  statusBox.hidden=false;statusBox.className='status error';statusBox.textContent=error.message;
+ }finally{
+  clearButton.disabled=false;
+ }
+});
 </script></body></html>"""
 
 def clean_old_reports():
@@ -140,6 +159,21 @@ def home():
 @app.get("/healthz")
 def health():
     return "ok", 200
+
+@app.post("/clear")
+def clear():
+    csrf_token = session.get("csrf_token", "")
+    submitted_token = request.headers.get("X-CSRF-Token", "")
+    if not csrf_token or not submitted_token or not secrets.compare_digest(csrf_token, submitted_token):
+        return jsonify(ok=False, error="Your page session expired. Refresh the page and try again."), 400
+    previous = session.pop("report_id", None)
+    if previous:
+        REPORT_CACHE.pop(previous, None)
+    session.pop("browser_key", None)
+    session.modified = True
+    return jsonify(ok=True), 200
+
+
 
 @app.errorhandler(413)
 def upload_too_large(_error):
