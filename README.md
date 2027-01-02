@@ -8,7 +8,7 @@ Prism Data Studio analyzes uploaded CSV, Excel, and ZIP files without requiring 
 - Excel (.xlsx, .xlsm, .xls)
 - ZIP (.zip) containing multiple CSV and Excel files
 
-For ZIP uploads, every supported spreadsheet is analyzed separately and presented as its own result section. One combined PDF contains the results for all supported files. Unsupported files and hidden OS metadata inside the ZIP are ignored.
+For ZIP uploads, every supported spreadsheet is analyzed separately and presented as its own result section. One combined report contains the results for all supported files. PDF is selected by default; Word (.docx) is also available.
 
 ## Upload and ZIP safety limits
 
@@ -18,10 +18,13 @@ For ZIP uploads, every supported spreadsheet is analyzed separately and presente
 - Maximum expanded spreadsheet data inside ZIP: 100 MB
 - Maximum rows per spreadsheet: 100,000
 - Maximum combined rows in one ZIP: 200,000
-- Maximum compression ratio: 200:1
+- Maximum columns per spreadsheet: 250
+- Maximum cells per spreadsheet: 2,000,000
+- Maximum combined cells in one ZIP: 3,000,000
+- Maximum compression ratio: 200:1 for upload ZIP files; Excel workbooks are validated separately
 - ZIPs with unsafe paths, symbolic links, encrypted entries, or malformed content are rejected
 
-Files are read in memory and not saved to persistent disk. A generated PDF is held temporarily in the running service's memory, is tied to the browser session, and expires after 30 minutes. A server restart clears those temporary reports.
+Original uploads and generated reports are processed in memory only; no uploaded spreadsheet is saved to persistent disk. A generated report is tied to the browser session and expires after 30 minutes. A server restart clears temporary reports.
 
 ## Local development
 
@@ -44,8 +47,8 @@ pip install pytest
 pytest -q
 ```
 
-GitHub Actions runs tests and compiles the Python modules on pushes to main and pull requests.
+GitHub Actions runs the test suite on Python 3.11 and 3.14 on pushes to main and pull requests.
 
 ## Analysis behavior
 
-Analysis is deterministic and only uses values in the uploaded datasets. Questions can match exact column names to group or summarize columns; unsupported or unmatched wording falls back to an automatic overview. This is not a general-purpose AI assistant or a trained fraud/sentiment classifier.
+Analysis is deterministic and uses the values in the uploaded datasets. Questions can match column names to group or summarize columns; unsupported or unmatched wording falls back to an automatic overview. This is not a general-purpose AI assistant or a trained fraud/sentiment classifier.
