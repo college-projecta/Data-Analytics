@@ -1,19 +1,51 @@
 # Prism Data Studio
 
-Spreadsheet analytics and PDF/Word reports. Upload CSV or Excel, optionally request grouping using exact column names. Automatic summaries and grouped counts are deterministic; this is not a general natural-language AI engine or trained fraud classifier.
+Prism Data Studio analyzes uploaded CSV, Excel, and ZIP files without requiring an account.
 
-## Run locally
+## Supported uploads
 
-Install Python 3.11, then `pip install -r requirements.txt` and `streamlit run app.py`.
+- CSV (.csv)
+- Excel (.xlsx, .xlsm, .xls)
+- ZIP (.zip) containing multiple CSV and Excel files
 
-## Authentication
+For ZIP uploads, every supported spreadsheet is analyzed separately and presented as its own result section. One combined PDF contains the results for all supported files. Unsupported files and hidden OS metadata inside the ZIP are ignored.
 
-Configure Streamlit OIDC in `.streamlit/secrets.toml` using your identity provider. Never commit secrets. Set redirect URI to your deployment URL plus `/oauth2callback`. See Streamlit authentication documentation for provider-specific configuration. The app requires login and will not analyze files without it.
+## Upload and ZIP safety limits
 
-## Deployment
+- Maximum uploaded archive/file size: 20 MB
+- Maximum ZIP entries: 100
+- Maximum supported spreadsheets inside one ZIP: 25
+- Maximum expanded spreadsheet data inside ZIP: 100 MB
+- Maximum rows per spreadsheet: 100,000
+- Maximum combined rows in one ZIP: 200,000
+- Maximum compression ratio: 200:1
+- ZIPs with unsafe paths, symbolic links, encrypted entries, or malformed content are rejected
 
-Deploy app.py on Streamlit Community Cloud or another Python host and configure OIDC secrets in its secret manager. Files are processed in memory; do not upload sensitive data without reviewing hosting and privacy requirements. Limits: 20 MB, 100,000 rows; first Excel sheet only.
+Files are read in memory and not saved to persistent disk. A generated PDF is held temporarily in the running service's memory, is tied to the browser session, and expires after 30 minutes. A server restart clears those temporary reports.
 
-## Analysis
+## Local development
 
-Automatic mode summarizes each column. Specific mode matches exact column names in the question and groups or aggregates them; unsupported requests should be clarified. Charts and reports use uploaded data only.
+Install Python 3.11 or newer, then:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+export SESSION_SECRET=long-random-secret
+gunicorn app:app --bind 127.0.0.1:8000
+```
+
+Open http://127.0.0.1:8000.
+
+## Tests
+
+```bash
+pip install pytest
+pytest -q
+```
+
+GitHub Actions runs tests and compiles the Python modules on pushes to main and pull requests.
+
+## Analysis behavior
+
+Analysis is deterministic and only uses values in the uploaded datasets. Questions can match exact column names to group or summarize columns; unsupported or unmatched wording falls back to an automatic overview. This is not a general-purpose AI assistant or a trained fraud/sentiment classifier.
