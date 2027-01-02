@@ -234,3 +234,24 @@ def test_analyze_upload_ui_has_progress_and_size_guard(client):
     assert b"20 * 1024 * 1024" in page.data
     assert b"115000" in page.data
     assert b"fetch('/analyze'" not in page.data
+
+
+def test_structured_report_sections_are_returned_for_csv(client):
+    token = csrf(client)
+    response = client.post(
+        "/analyze",
+        data={
+            "csrf_token": token,
+            "question": "",
+            "file": (io.BytesIO(b"region,amount,fee\nNorth,10,1\nSouth,20,2\nEast,30,3\nWest,40,4\n"), "transactions.csv"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    dataset = response.get_json()["datasets"][0]
+    assert dataset["executive_summary"]
+    assert len(dataset["metrics"]) == 4
+    assert dataset["findings"]
+    assert "<table" in dataset["profile_html"]
+    assert dataset["visuals"]
+    assert dataset["quality"]["missing_cells"] == 0
