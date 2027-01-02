@@ -34,9 +34,19 @@ def train_binary(df, question):
         return {'error':'No usable numeric predictors were found. No model was trained.'}
     X=data[cols].replace([np.inf,-np.inf],np.nan)
     # Limit compute while preserving both classes. Split before fitting preprocessing.
-    if len(X)>20000:
-        X,_,y,_=train_test_split(X,y,train_size=20000,stratify=y,random_state=42)
     Xtr,Xte,ytr,yte=train_test_split(X,y,test_size=.25,stratify=y,random_state=42)
+    # Keep all minority examples when bounding training and evaluation cost.
+    def bounded(x, labels, limit):
+        if len(x)<=limit: return x,labels
+        minority=labels[labels==1].index
+        majority=labels[labels==0].index
+        if len(minority)>=limit:
+            return train_test_split(x,labels,train_size=limit,stratify=labels,random_state=42)[:2]
+        keep=majority.to_series().sample(n=min(len(majority),limit-len(minority)),random_state=42).index
+        idx=minority.append(keep)
+        return x.loc[idx],labels.loc[idx]
+    Xtr,ytr=bounded(Xtr,ytr,60000)
+    Xte,yte=bounded(Xte,yte,30000)
     usable=[c for c in cols if Xtr[c].notna().any()]
     if not usable:
         return {'error':'No non-missing numeric predictors in the training split.'}
@@ -50,7 +60,7 @@ def train_binary(df, question):
     fpr,tpr,_=roc_curve(yte,scores)
     indices=np.unique(np.linspace(0,len(fpr)-1,min(150,len(fpr))).astype(int))
     lines=[f'Binary classifier: logistic regression; target {target}; positive class {positive}.',
-      f'Stratified holdout: {len(ytr):,} training and {len(yte):,} test rows; random seed 42. At most 20,000 rows used.',
+      f'Stratified holdout: {len(ytr):,} training and {len(yte):,} test rows; random seed 42. Bounded to 60,000 training and 30,000 test rows; all minority examples retained when possible. Test prevalence may differ from the source; ROC-AUC is less sensitive to this than precision.',
       'Class imbalance: balanced class weights fitted on training data only; median imputation and scaling fitted on training data only.',
       f'Held-out ROC-AUC: {auc:.4f}; average precision: {ap:.4f}.',
       f'At threshold 0.5: TN={tn}, FP={fp}, FN={fn}, TP={tp}.',
