@@ -138,3 +138,10 @@ def test_failed_new_analysis_invalidates_previous_pdf(client):
     )
     assert fail.status_code == 400
     assert client.get(old_url).status_code == 404
+
+
+def test_upload_stream_stays_in_memory():
+    request_obj = webapp.MemoryOnlyRequest({})
+    stream = request_obj._get_file_stream(1024, "text/csv", "test.csv", 1024)
+    assert isinstance(stream, io.BytesIO)
+    stream.close()
