@@ -200,3 +200,27 @@ def test_word_report_is_private_to_browser(client):
     url = response.get_json()["download_url"]
     other_browser = webapp.app.test_client()
     assert other_browser.get(url).status_code == 404
+
+
+def test_clear_session_invalidates_report(client):
+    token = csrf(client)
+    response = client.post(
+        "/analyze",
+        data={
+            "csrf_token": token,
+            "file": (io.BytesIO(b"a,b\n1,2\n"), "data.csv"),
+        },
+        content_type="multipart/form-data",
+    )
+    report_url = response.get_json()["download_url"]
+    assert client.get(report_url).status_code == 200
+    clear = client.post("/clear", headers={"X-CSRF-Token": token})
+    assert clear.status_code == 200
+    assert clear.get_json()["ok"] is True
+    assert client.get(report_url).status_code == 404
+
+
+def test_clear_session_requires_csrf(client):
+    csrf(client)
+    response = client.post("/clear")
+    assert response.status_code == 400
