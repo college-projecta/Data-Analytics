@@ -154,3 +154,19 @@ def test_zip_rejects_too_many_archive_entries(monkeypatch):
     ])
     with pytest.raises(ValueError, match="too many entries"):
         engine.load_uploaded_datasets(upload("entries.zip", archive))
+
+
+def test_combined_word_report_contains_all_datasets():
+    datasets = []
+    for name, data in [
+        ("one.csv", csv_bytes()),
+        ("two.csv", csv_bytes("region,sales\nNorth,7\nSouth,8\n")),
+    ]:
+        df = engine.load_uploaded_datasets(upload(name, data))[0][1]
+        datasets.append((name, df, engine.summarize(df, "")))
+    word_bytes = engine.report_many_word(datasets, "show overview")
+    assert word_bytes.startswith(b"PK")
+    with zipfile.ZipFile(io.BytesIO(word_bytes)) as archive:
+        document_xml = archive.read("word/document.xml").decode("utf-8")
+        assert "one.csv" in document_xml
+        assert "two.csv" in document_xml
