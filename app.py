@@ -6,7 +6,7 @@ import base64
 import secrets
 from flask import Flask, Request, request, jsonify, render_template_string, send_file, session, abort
 from werkzeug.utils import secure_filename
-from analysis_engine import load_uploaded_datasets, summarize, report_many, chart
+from analysis_engine import load_uploaded_datasets, summarize, report_many, report_many_word, chart
 
 class MemoryOnlyRequest(Request):
     """Keep multipart uploads in RAM; never spool original uploads to temporary disk."""
@@ -198,7 +198,7 @@ def analyze():
                 "results": blocks
             })
 
-        # Only the generated PDF is held temporarily in RAM; uploaded files are never persisted.
+        # Only the generated report is held temporarily in RAM; uploaded files are never persisted.
         if report_format == "pdf":
             report_bytes = report_many(analyzed, question)
             report_mimetype = "application/pdf"
