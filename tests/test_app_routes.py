@@ -1,0 +1,139 @@
+import io
+import re
+import zipfile
+
+import pandas as pd
+import pytest
+
+import app as webapp
+
+
+@pytest.fixture()
+def client():
+    webapp.app.config.update(TESTING=True, SECRET_KEY="test-secret-key-at-least-32-bytes-long")
+    webapp.REPORT_CACHE.clear()
+    with webapp.app.test_client() as test_client:
+        yield test_client
+    webapp.REPORT_CACHE.clear()
+
+
+def csrf(client):
+    page = client.get("/")
+    assert page.status_code == 200
+    match = re.search(rb'name="csrf_token" id="csrfToken" value="([^"]+)"', page.data)
+    assert match, "Home page must render a CSRF token"
+    return match.group(1).decode()
+
+
+def test_home_page_and_security_headers(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert b"Prism Data Studio" in response.data
+    assert b".zip" in response.data
+    assert response.headers["Cache-Control"].startswith("no-store")
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["X-Frame-Options"] == "DENY"
+
+
+def test_health_endpoint(client):
+    response = client.get("/healthz")
+    assert response.status_code == 200
+    assert response.data == b"ok"
+
+
+def test_analyze_csv_and_download_private_pdf(client):
+    token = csrf(client)
+    response = client.post(
+        "/analyze",
+        data={
+            "csrf_token": token,
+            "question": "",
+            "file": (io.BytesIO(b"region,sales\nEast,10\nWest,20\n"), "sales.csv"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["ok"] is True
+    assert len(payload["datasets"]) == 1
+    assert payload["datasets"][0]["rows"] == 2
+    download = client.get(payload["download_url"])
+    assert download.status_code == 200
+    assert download.mimetype == "application/pdf"
+    assert download.data.startswith(b"%PDF")
+
+
+def test_analyze_multiple_spreadsheets_in_zip(client):
+    csv = b"region,sales\nEast,10\nWest,20\n"
+    xlsx_buffer = io.BytesIO()
+    pd.DataFrame({"city": ["Pune", "Mumbai"], "score": [91, 85]}).to_excel(xlsx_buffer, index=False)
+    archive_buffer = io.BytesIO()
+    with zipfile.ZipFile(archive_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("sales.csv", csv)
+        archive.writestr("scores.xlsx", xlsx_buffer.getvalue())
+        archive.writestr("ignore.txt", "not a spreadsheet")
+
+    token = csrf(client)
+    response = client.post(
+        "/analyze",
+        data={
+            "csrf_token": token,
+            "question": "",
+            "file": (io.BytesIO(archive_buffer.getvalue()), "multiple.zip"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["ok"] is True
+    assert {item["name"] for item in payload["datasets"]} == {"sales.csv", "scores.xlsx"}
+    assert len(payload["datasets"]) == 2
+    assert client.get(payload["download_url"]).data.startswith(b"%PDF")
+
+
+def test_rejects_missing_csrf(client):
+    response = client.post(
+        "/analyze",
+        data={"file": (io.BytesIO(b"a,b\n1,2\n"), "a.csv")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 400
+    assert "session expired" in response.get_json()["error"].lower()
+
+
+def test_private_pdf_not_accessible_from_another_browser(client):
+    token = csrf(client)
+    response = client.post(
+        "/analyze",
+        data={
+            "csrf_token": token,
+            "file": (io.BytesIO(b"a,b\n1,2\n"), "private.csv"),
+        },
+        content_type="multipart/form-data",
+    )
+    url = response.get_json()["download_url"]
+    other_browser = webapp.app.test_client()
+    assert other_browser.get(url).status_code == 404
+
+
+def test_failed_new_analysis_invalidates_previous_pdf(client):
+    token = csrf(client)
+    ok = client.post(
+        "/analyze",
+        data={
+            "csrf_token": token,
+            "file": (io.BytesIO(b"a,b\n1,2\n"), "first.csv"),
+        },
+        content_type="multipart/form-data",
+    )
+    old_url = ok.get_json()["download_url"]
+    fail = client.post(
+        "/analyze",
+        data={
+            "csrf_token": token,
+            "file": (io.BytesIO(b"bad file"), "wrong.txt"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert fail.status_code == 400
+    assert client.get(old_url).status_code == 404
