@@ -13,6 +13,7 @@ def client():
     webapp.app.config.update(TESTING=True, SECRET_KEY="test-secret-key-at-least-32-bytes-long")
     webapp.REPORT_CACHE.clear()
     with webapp.app.test_client() as test_client:
+        test_client.environ_base["wsgi.url_scheme"] = "https"
         yield test_client
     webapp.REPORT_CACHE.clear()
 
