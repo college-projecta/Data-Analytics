@@ -170,3 +170,36 @@ def test_combined_word_report_contains_all_datasets():
         document_xml = archive.read("word/document.xml").decode("utf-8")
         assert "one.csv" in document_xml
         assert "two.csv" in document_xml
+
+
+def test_analysis_engine_basics_for_report_builder():
+    from report_builder import build_dataset_analysis, report_many
+    df = pd.DataFrame({
+        "record_date": pd.date_range("2026-01-01", periods=60, freq="D"),
+        "region": ["North", "South", "West"] * 20,
+        "amount": [10, 20, 80, 30, 40, 120] * 10,
+        "fraud_flag": [0, 0, 1] * 20,
+    })
+    analysis = build_dataset_analysis("credit_card_fraud_analysis.csv", df, "")
+    assert analysis["target"] == "fraud_flag"
+    assert analysis["quality"]["complete_pct"] == 100
+    assert analysis["visuals"]["balance"]
+    assert analysis["visuals"]["amounts"]
+    assert analysis["visuals"]["distributions"]
+    pdf = report_many([("credit_card_fraud_analysis.csv", df, analysis)], "")
+    assert pdf.startswith(b"%PDF")
+    assert len(pdf) > 10000
+
+
+def test_report_builder_handles_dataset_without_dates_or_target():
+    from report_builder import build_dataset_analysis, report_many
+    df = pd.DataFrame({
+        "department": ["A", "B", "C", "A", "B", "C"] * 15,
+        "sales": [10, 25, 33, 17, 29, 41] * 15,
+        "cost": [5, 14, 21, 8, 15, 28] * 15,
+    })
+    analysis = build_dataset_analysis("department_sales.csv", df, "")
+    assert analysis["target"] is None
+    assert not analysis["visuals"]["trends"]
+    assert analysis["visuals"]["relationships"]
+    assert report_many([("department_sales.csv", df, analysis)], "").startswith(b"%PDF")
