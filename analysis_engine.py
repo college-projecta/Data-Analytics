@@ -19,7 +19,44 @@ MAX_SPREADSHEETS_IN_ZIP = 25
 MAX_SINGLE_FILE_BYTES = 60 * 1024 * 1024
 MAX_ROWS = 100_000
 MAX_TOTAL_ROWS_IN_ZIP = 200_000
+MAX_COLUMNS_PER_FILE = 250
+MAX_CELLS_PER_FILE = 2_000_000
+MAX_TOTAL_CELLS_IN_ZIP = 3_000_000
+MAX_EXCEL_ARCHIVE_BYTES = 100 * 1024 * 1024
+MAX_EXCEL_ARCHIVE_ENTRIES = 1000
+MAX_EXCEL_COMPRESSION_RATIO = 500
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xls", ".xlsm"}
+
+
+def _validate_excel_archive(filename, data):
+    """Validate the ZIP container used by XLSX/XLSM before a spreadsheet parser opens it."""
+    try:
+        archive = zipfile.ZipFile(BytesIO(data))
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise ValueError(f"'{PurePosixPath(filename).name}' is not a valid XLSX/XLSM workbook.") from exc
+
+    with archive:
+        infos = archive.infolist()
+        if len(infos) > MAX_EXCEL_ARCHIVE_ENTRIES:
+            raise ValueError(f"'{PurePosixPath(filename).name}' contains too many internal workbook entries.")
+        total_size = 0
+        for info in infos:
+            normalized = info.filename.replace("\\", "/")
+            path = PurePosixPath(normalized)
+            if normalized.startswith("/") or ".." in path.parts:
+                raise ValueError(f"'{PurePosixPath(filename).name}' contains an unsafe internal workbook path.")
+            mode = (info.external_attr >> 16) & 0o170000
+            if mode == 0o120000:
+                raise ValueError(f"'{PurePosixPath(filename).name}' contains a symbolic link.")
+            if info.flag_bits & 0x1:
+                raise ValueError(f"'{PurePosixPath(filename).name}' is password-protected.")
+            if info.file_size and info.compress_size == 0:
+                raise ValueError(f"'{PurePosixPath(filename).name}' contains a suspicious compressed entry.")
+            if info.compress_size and info.file_size / info.compress_size > MAX_EXCEL_COMPRESSION_RATIO:
+                raise ValueError(f"'{PurePosixPath(filename).name}' has an unsafe internal compression ratio.")
+            total_size += info.file_size
+            if total_size > MAX_EXCEL_ARCHIVE_BYTES:
+                raise ValueError(f"'{PurePosixPath(filename).name}' expands beyond the 100 MB workbook safety limit.")
 
 
 def _read_table(filename, data):
@@ -34,6 +71,8 @@ def _read_table(filename, data):
             except UnicodeDecodeError:
                 df = pd.read_csv(BytesIO(data), nrows=MAX_ROWS + 1, encoding="cp1252", low_memory=False)
         else:
+            if suffix in {".xlsx", ".xlsm"}:
+                _validate_excel_archive(filename, data)
             df = pd.read_excel(BytesIO(data), nrows=MAX_ROWS + 1)
     except (pd.errors.EmptyDataError, zipfile.BadZipFile, ValueError, ImportError) as exc:
         raise ValueError(f"Could not read '{PurePosixPath(filename).name}'. Make sure it is a valid CSV or Excel file.") from exc
@@ -46,6 +85,10 @@ def _read_table(filename, data):
         raise ValueError(f"'{PurePosixPath(filename).name}' has more than {MAX_ROWS:,} rows. Please split it into smaller files.")
     if len(df.columns) == 0:
         raise ValueError(f"'{PurePosixPath(filename).name}' has no usable columns.")
+    if len(df.columns) > MAX_COLUMNS_PER_FILE:
+        raise ValueError(f"'{PurePosixPath(filename).name}' has more than {MAX_COLUMNS_PER_FILE} columns.")
+    if df.size > MAX_CELLS_PER_FILE:
+        raise ValueError(f"'{PurePosixPath(filename).name}' has more than {MAX_CELLS_PER_FILE:,} data cells.")
     return df
 
 
@@ -98,6 +141,7 @@ def _read_zip(data):
 
         # Nothing is extracted to disk. Each member is read directly into memory.
         total_rows = 0
+        total_cells = 0
         for info in candidates:
             try:
                 member_data = archive.read(info)
@@ -107,8 +151,11 @@ def _read_zip(data):
                 raise ValueError(f"'{PurePosixPath(info.filename).name}' is incomplete.")
             df = _read_table(info.filename, member_data)
             total_rows += len(df)
+            total_cells += int(df.size)
             if total_rows > MAX_TOTAL_ROWS_IN_ZIP:
                 raise ValueError(f"The ZIP contains more than {MAX_TOTAL_ROWS_IN_ZIP:,} total data rows.")
+            if total_cells > MAX_TOTAL_CELLS_IN_ZIP:
+                raise ValueError(f"The ZIP contains more than {MAX_TOTAL_CELLS_IN_ZIP:,} total data cells.")
             display_name = PurePosixPath(info.filename.replace("\\", "/")).name
             datasets.append((display_name, df))
 
