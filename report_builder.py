@@ -91,15 +91,19 @@ def _detect_dates(df):
 
 
 def _target_column(df, categorical, numeric):
-    priority = ("class", "label", "target", "fraud", "outcome", "status", "result", "category", "group")
+    # Avoid calling an arbitrary low-cardinality field (for example, region) a model target.
+    # Prefer semantic field names, or an explicitly boolean field.
+    priority = ("class", "label", "target", "fraud", "outcome", "status", "result")
     candidates = []
     for col in df.columns:
         vals = df[col].nunique(dropna=True)
-        if 2 <= vals <= min(12, max(3, int(len(df) * 0.1))):
-            name = re.sub(r"[^a-z0-9]+", "", str(col).casefold())
-            score = next((len(priority) - i for i, word in enumerate(priority) if word in name), 0)
-            if col in categorical:
-                score += 2
+        if not (2 <= vals <= min(12, max(3, int(len(df) * 0.1)))):
+            continue
+        name = re.sub(r"[^a-z0-9]+", "", str(col).casefold())
+        score = next((len(priority) - i for i, word in enumerate(priority) if word in name), 0)
+        if pd.api.types.is_bool_dtype(df[col]):
+            score = max(score, 1)
+        if score > 0:
             candidates.append((score, -vals, col))
     if not candidates:
         return None
