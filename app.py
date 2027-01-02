@@ -3,9 +3,10 @@ import io
 import time
 import uuid
 import base64
-import logging
+import secrets
 from flask import Flask, request, jsonify, render_template_string, send_file, session, abort
-from analysis_engine import load_file, summarize, report, chart
+from werkzeug.utils import secure_filename
+from analysis_engine import load_uploaded_datasets, summarize, report_many, chart
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SESSION_SECRET") or os.urandom(32)
@@ -22,6 +23,11 @@ def prevent_cached_private_reports(response):
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private, max-age=0"
     response.headers["Pragma"] = "no-cache"
     response.headers["Expires"] = "0"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     return response
 
 PAGE = """<!doctype html>
@@ -42,11 +48,12 @@ button:disabled{opacity:.6;cursor:wait}.panel h2{margin-top:0}.status{margin:12p
 .file-note{font-size:.9rem;color:#c6c4de}@media(prefers-reduced-motion:reduce){.cube{animation:none}}
 </style></head><body><main>
 <section class="hero"><span class="cube">◈</span><h1>Prism Data Studio</h1><p>Upload. Analyze. Visualize. Turn your spreadsheet into a useful report.</p></section>
-<section class="panel"><h2>Analyze your data</h2><p class="muted">CSV or Excel • Maximum 20 MB • No account required</p>
+<section class="panel"><h2>Analyze your data</h2><p class="muted">CSV, Excel, or ZIP • Maximum 20 MB • No account required</p>
 <form id="analysisForm">
-<label for="file">Choose a CSV or Excel file</label><input id="file" name="file" type="file" accept=".csv,.xlsx,.xls" required>
+<input type="hidden" name="csrf_token" id="csrfToken" value="{{ csrf_token }}">
+<label for="file">Choose a CSV, Excel, or ZIP file</label><input id="file" name="file" type="file" accept=".csv,.xlsx,.xls,.xlsm,.zip" required>
 <label for="question">What would you like to know? (optional)</label><textarea id="question" name="question" placeholder="Example: Show total sales by region, find the highest scoring class, or summarize the dataset."></textarea>
-<p class="file-note">Your uploaded spreadsheet is processed for analysis and is not saved. Only the generated PDF is temporarily held for your download in this browser session.</p>
+<p class="file-note">Uploaded files are processed in memory and never saved. A ZIP can contain multiple CSV/Excel files; all supported files are analyzed and included in one PDF report.</p>
 <button id="analyzeButton" type="submit">Analyze</button>
 </form><div id="status" class="status" role="status" hidden></div>
 </section>
@@ -67,18 +74,22 @@ form.addEventListener('submit',async(event)=>{
  results.hidden=true;
  try{
   const response=await fetch('/analyze',{method:'POST',body:new FormData(form),headers:{'Accept':'application/json'}});
-  const payload=await response.json();
+  const payload=await response.json().catch(()=>({ok:false,error:'The server could not read this upload. Check the 20 MB limit and file format, then try again.'}));
   if(!response.ok||!payload.ok)throw new Error(payload.error||'Analysis failed. Please check your file and try again.');
   document.getElementById('overview').textContent=payload.overview;
   const container=document.getElementById('resultBlocks');container.replaceChildren();
-  for(const item of payload.results){
-   const block=document.createElement('article');block.className='result-block';
-   const heading=document.createElement('h3');heading.textContent=item.title;block.appendChild(heading);
-   const tableWrap=document.createElement('div');tableWrap.className='table-wrap';tableWrap.innerHTML=item.table_html;block.appendChild(tableWrap);
-   if(item.chart){
-    const img=document.createElement('img');img.className='chart';img.alt='Analysis chart';img.src='data:image/png;base64,'+item.chart;block.appendChild(img);
+  for(const dataset of payload.datasets){
+   const fileBlock=document.createElement('article');fileBlock.className='result-block';
+   const fileHeading=document.createElement('h3');fileHeading.textContent=dataset.name;fileBlock.appendChild(fileHeading);
+   const fileSummary=document.createElement('p');fileSummary.className='muted';fileSummary.textContent=dataset.rows.toLocaleString()+' rows · '+dataset.columns.toLocaleString()+' columns · '+dataset.missing.toLocaleString()+' missing cells';fileBlock.appendChild(fileSummary);
+   for(const item of dataset.results){
+    const heading=document.createElement('h4');heading.textContent=item.title;fileBlock.appendChild(heading);
+    const tableWrap=document.createElement('div');tableWrap.className='table-wrap';tableWrap.innerHTML=item.table_html;fileBlock.appendChild(tableWrap);
+    if(item.chart){
+     const img=document.createElement('img');img.className='chart';img.alt='Analysis chart for '+dataset.name;img.src='data:image/png;base64,'+item.chart;fileBlock.appendChild(img);
+    }
    }
-   container.appendChild(block);
+   container.appendChild(fileBlock);
   }
   document.getElementById('downloadLink').href=payload.download_url;
   document.getElementById('downloadArea').hidden=false;
@@ -105,60 +116,85 @@ def home():
     old_id = session.pop("report_id", None)
     if old_id:
         REPORT_CACHE.pop(old_id, None)
-    return render_template_string(PAGE)
+    session["csrf_token"] = secrets.token_urlsafe(32)
+    return render_template_string(PAGE, csrf_token=session["csrf_token"])
 
 @app.get("/healthz")
 def health():
     return "ok", 200
 
+@app.errorhandler(413)
+def upload_too_large(_error):
+    return jsonify(ok=False, error="Upload is too large. Maximum file size is 20 MB."), 413
+
 @app.post("/analyze")
 def analyze():
-    f = request.files.get("file")
-    if not f or not f.filename:
-        return jsonify(ok=False, error="Please choose a CSV or Excel file first."), 400
-    if not f.filename.lower().endswith((".csv", ".xlsx", ".xls")):
-        return jsonify(ok=False, error="Unsupported file type. Upload CSV, XLSX, or XLS."), 400
-    try:
-        df = load_file(f)
-        if df.empty:
-            return jsonify(ok=False, error="This file has no data rows. Please choose another file."), 400
-        if len(df) > 100000:
-            return jsonify(ok=False, error="The file contains more than 100,000 rows. Please use a smaller file."), 400
-        question = request.form.get("question", "").strip()[:2000]
-        results = summarize(df, question)
-        if not results:
-            return jsonify(ok=False, error="No analyzable columns were found in this file."), 400
+    # A new analysis attempt always invalidates the previous temporary report.
+    previous = session.pop("report_id", None)
+    if previous:
+        REPORT_CACHE.pop(previous, None)
 
-        # Create a private, temporary PDF. Neither the uploaded file nor PDF is written to persistent storage.
-        pdf_bytes = report(df, f.filename, results, question, "PDF")
+    csrf_token = session.get("csrf_token", "")
+    submitted_token = request.form.get("csrf_token", "")
+    if not csrf_token or not submitted_token or not secrets.compare_digest(csrf_token, submitted_token):
+        return jsonify(ok=False, error="Your page session expired. Refresh the page and try again."), 400
+
+    uploaded = request.files.get("file")
+    if not uploaded or not uploaded.filename:
+        return jsonify(ok=False, error="Please choose a CSV, Excel, or ZIP file first."), 400
+
+    safe_name = secure_filename(uploaded.filename) or "uploaded-data"
+    suffix = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
+    if suffix not in {"csv", "xlsx", "xls", "xlsm", "zip"}:
+        return jsonify(ok=False, error="Unsupported file type. Upload CSV, XLSX, XLSM, XLS, or ZIP."), 400
+
+    try:
+        source_datasets = load_uploaded_datasets(uploaded)
+        question = request.form.get("question", "").strip()[:2000]
+        analyzed = []
+        public_datasets = []
+        for filename, df in source_datasets:
+            results = summarize(df, question)
+            if not results:
+                raise ValueError(f"No analyzable columns were found in '{filename}'.")
+            analyzed.append((filename, df, results))
+            blocks = []
+            for title, table in results:
+                image_bytes = chart(table)
+                blocks.append({
+                    "title": str(title),
+                    "table_html": table.head(100).to_html(index=True, escape=True, border=0),
+                    "chart": base64.b64encode(image_bytes).decode("ascii") if image_bytes else None
+                })
+            public_datasets.append({
+                "name": filename,
+                "rows": int(len(df)),
+                "columns": int(len(df.columns)),
+                "missing": int(df.isna().sum().sum()),
+                "results": blocks
+            })
+
+        # Only the generated PDF is held temporarily in RAM; uploaded files are never persisted.
+        pdf_bytes = report_many(analyzed, question)
         clean_old_reports()
         browser_key = session.get("browser_key")
         if not browser_key:
             browser_key = str(uuid.uuid4())
             session["browser_key"] = browser_key
-        previous = session.pop("report_id", None)
-        if previous:
-            REPORT_CACHE.pop(previous, None)
         report_id = str(uuid.uuid4())
         REPORT_CACHE[report_id] = {"owner": browser_key, "pdf": pdf_bytes, "created": time.time()}
         session["report_id"] = report_id
-
-        display = []
-        for title, table in results:
-            img = chart(table)
-            display.append({
-                "title": str(title),
-                "table_html": table.head(100).to_html(index=True, escape=True, border=0),
-                "chart": base64.b64encode(img).decode("ascii") if img else None
-            })
         session.modified = True
-        return jsonify(ok=True, overview=f"{f.filename} · {len(df):,} rows · {len(df.columns)} columns · {int(df.isna().sum().sum()):,} missing cells", results=display, download_url=f"/download/{report_id}")
-    except Exception as exc:
+
+        total_rows = sum(item["rows"] for item in public_datasets)
+        overview = f"{len(public_datasets)} file(s) analyzed · {total_rows:,} total rows"
+        return jsonify(ok=True, overview=overview, datasets=public_datasets, download_url=f"/download/{report_id}")
+    except ValueError as exc:
+        app.logger.info("Upload or analysis rejected: %s", str(exc)[:250])
+        return jsonify(ok=False, error=str(exc)[:300]), 400
+    except Exception:
         app.logger.exception("Spreadsheet analysis failed")
-        msg = str(exc).strip()
-        if not msg:
-            msg = "Unexpected processing error."
-        return jsonify(ok=False, error=f"Could not analyze this file: {type(exc).__name__}: {msg[:300]}"), 400
+        return jsonify(ok=False, error="The file could not be processed. Check that it is a valid CSV/Excel file or a ZIP containing supported spreadsheets, then try again."), 400
 
 @app.get("/download/<report_id>")
 def download(report_id):
