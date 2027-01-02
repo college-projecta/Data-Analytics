@@ -63,14 +63,14 @@ button:disabled{opacity:.6;cursor:wait}.panel h2{margin-top:0}.status{margin:12p
 <form id="analysisForm">
 <input type="hidden" name="csrf_token" id="csrfToken" value="{{ csrf_token }}">
 <label for="file">Choose a CSV, Excel, or ZIP file</label><input id="file" name="file" type="file" accept=".csv,.xlsx,.xls,.xlsm,.zip" required>
-<label for="question">What would you like to know? (optional)</label><textarea id="question" name="question" placeholder="Example: Show total sales by region, find the highest scoring class, or summarize the dataset."></textarea>
+<label for="question">What would you like to know? (optional)</label><textarea id="question" name="question" placeholder="Example: Show total sales by region, find the highest scoring class, or summarize the dataset."></textarea><label for="report_format">Download report as</label><select id="report_format" name="report_format"><option value="pdf" selected>PDF (default)</option><option value="docx">Word (.docx)</option></select>
 <p class="file-note">Uploaded files are processed in memory and never saved. A ZIP can contain multiple CSV/Excel files; all supported files are analyzed and included in one PDF report.</p>
 <button id="analyzeButton" type="submit">Analyze</button>
 </form><div id="status" class="status" role="status" hidden></div>
 </section>
 <section id="results" class="panel results" hidden>
 <h2>Analysis results</h2><p id="overview" class="muted"></p><div id="resultBlocks"></div>
-<div id="downloadArea" class="download-area" hidden><h3>Your PDF report is ready</h3><p>This private download is available only in this browser session for up to 30 minutes, or until you return to the home page.</p><a id="downloadLink" class="download" href="#">Download PDF report</a></div>
+<div id="downloadArea" class="download-area" hidden><h3 id="downloadTitle">Your report is ready</h3><p>This private download is available only in this browser session for up to 30 minutes, or until you return to the home page.</p><a id="downloadLink" class="download" href="#">Download report</a></div>
 </section>
 </main>
 <script>
@@ -102,9 +102,13 @@ form.addEventListener('submit',async(event)=>{
    }
    container.appendChild(fileBlock);
   }
-  document.getElementById('downloadLink').href=payload.download_url;
+  const downloadLink=document.getElementById('downloadLink');
+  downloadLink.href=payload.download_url;
+  downloadLink.download=payload.download_name;
+  downloadLink.textContent='Download '+payload.download_label;
+  document.getElementById('downloadTitle').textContent=payload.download_label+' report is ready';
   document.getElementById('downloadArea').hidden=false;
-  results.hidden=false;statusBox.className='status success';statusBox.textContent='Analysis complete. Your results and PDF download are ready.';
+  results.hidden=false;statusBox.className='status success';statusBox.textContent='Analysis complete. Your results and '+payload.download_label+' download are ready.';
   results.scrollIntoView({behavior:'smooth',block:'start'});
  }catch(error){
   statusBox.className='status error';statusBox.textContent=error.message;
@@ -118,7 +122,7 @@ def clean_old_reports():
         if now - item["created"] > REPORT_TTL_SECONDS:
             REPORT_CACHE.pop(key, None)
     def cache_size():
-        return sum(len(item["pdf"]) for item in REPORT_CACHE.values())
+        return sum(len(item["content"]) for item in REPORT_CACHE.values())
 
     while len(REPORT_CACHE) > MAX_CACHED_REPORTS or cache_size() > MAX_CACHED_REPORT_BYTES:
         oldest = min(REPORT_CACHE, key=lambda k: REPORT_CACHE[k]["created"])
@@ -165,6 +169,9 @@ def analyze():
     try:
         source_datasets = load_uploaded_datasets(uploaded)
         question = request.form.get("question", "").strip()[:2000]
+        report_format = request.form.get("report_format", "pdf").strip().lower()
+        if report_format not in {"pdf", "docx"}:
+            raise ValueError("Choose PDF or Word as the report format.")
         analyzed = []
         public_datasets = []
         chart_count = 0
@@ -192,23 +199,33 @@ def analyze():
             })
 
         # Only the generated PDF is held temporarily in RAM; uploaded files are never persisted.
-        pdf_bytes = report_many(analyzed, question)
-        if len(pdf_bytes) > MAX_SINGLE_REPORT_BYTES:
-            raise ValueError("The generated PDF is larger than the 10 MB download limit. Please use fewer or smaller spreadsheets.")
+        if report_format == "pdf":
+            report_bytes = report_many(analyzed, question)
+            report_mimetype = "application/pdf"
+            download_name = "prism-analysis-report.pdf"
+            download_label = "PDF"
+        else:
+            report_bytes = report_many_word(analyzed, question)
+            report_mimetype = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            download_name = "prism-analysis-report.docx"
+            download_label = "Word"
+
+        if len(report_bytes) > MAX_SINGLE_REPORT_BYTES:
+            raise ValueError("The generated report is larger than the 10 MB download limit. Please use fewer or smaller spreadsheets.")
         clean_old_reports()
         browser_key = session.get("browser_key")
         if not browser_key:
             browser_key = str(uuid.uuid4())
             session["browser_key"] = browser_key
         report_id = str(uuid.uuid4())
-        REPORT_CACHE[report_id] = {"owner": browser_key, "pdf": pdf_bytes, "created": time.time()}
+        REPORT_CACHE[report_id] = {"owner": browser_key, "content": report_bytes, "mimetype": report_mimetype, "download_name": download_name, "created": time.time()}
         session["report_id"] = report_id
         clean_old_reports()
         session.modified = True
 
         total_rows = sum(item["rows"] for item in public_datasets)
         overview = f"{len(public_datasets)} file(s) analyzed · {total_rows:,} total rows"
-        return jsonify(ok=True, overview=overview, datasets=public_datasets, download_url=f"/download/{report_id}")
+        return jsonify(ok=True, overview=overview, datasets=public_datasets, download_url=f"/download/{report_id}", download_name=download_name, download_label=download_label)
     except ValueError as exc:
         app.logger.info("Upload or analysis rejected: %s", str(exc)[:250])
         return jsonify(ok=False, error=str(exc)[:300]), 400
@@ -224,4 +241,4 @@ def download(report_id):
     item = REPORT_CACHE.get(report_id)
     if not item or not browser_key or report_id_in_session != report_id or item["owner"] != browser_key:
         abort(404)
-    return send_file(io.BytesIO(item["pdf"]), mimetype="application/pdf", as_attachment=True, download_name="prism-analysis-report.pdf")
+    return send_file(io.BytesIO(item["content"]), mimetype=item["mimetype"], as_attachment=True, download_name=item["download_name"])
