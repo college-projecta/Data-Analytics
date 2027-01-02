@@ -130,7 +130,7 @@ def test_excel_enforces_row_limit_during_read(monkeypatch):
 
 
 def test_zip_rejects_excessive_compression_ratio():
-    highly_compressed = zip_bytes([("large.csv", b"col\n" + b"a\n" * 50000)])
+    highly_compressed = zip_bytes([("large.csv", b"col\n" + b"a" * 2_000_000)])
     with pytest.raises(ValueError, match="compression ratio is too high"):
         engine.load_uploaded_datasets(upload("ratio.zip", highly_compressed))
 
