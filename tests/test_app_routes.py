@@ -4,6 +4,7 @@ import zipfile
 
 import pandas as pd
 import pytest
+from werkzeug.test import EnvironBuilder
 
 import app as webapp
 
@@ -141,7 +142,7 @@ def test_failed_new_analysis_invalidates_previous_pdf(client):
 
 
 def test_upload_stream_stays_in_memory():
-    request_obj = webapp.MemoryOnlyRequest({})
+    request_obj = webapp.MemoryOnlyRequest(EnvironBuilder().get_environ())
     stream = request_obj._get_file_stream(1024, "text/csv", "test.csv", 1024)
     assert isinstance(stream, io.BytesIO)
     stream.close()
