@@ -4,11 +4,18 @@ import time
 import uuid
 import base64
 import secrets
-from flask import Flask, request, jsonify, render_template_string, send_file, session, abort
+from flask import Flask, Request, request, jsonify, render_template_string, send_file, session, abort
 from werkzeug.utils import secure_filename
 from analysis_engine import load_uploaded_datasets, summarize, report_many, chart
 
+class MemoryOnlyRequest(Request):
+    """Keep multipart uploads in RAM; never spool original uploads to temporary disk."""
+    def _get_file_stream(self, total_content_length, content_type, filename=None, content_length=None):
+        return io.BytesIO()
+
+
 app = Flask(__name__)
+app.request_class = MemoryOnlyRequest
 app.secret_key = os.environ.get("SESSION_SECRET") or os.urandom(32)
 app.config["MAX_CONTENT_LENGTH"] = 21 * 1024 * 1024
 app.config["SESSION_COOKIE_HTTPONLY"] = True
@@ -16,6 +23,9 @@ app.config["SESSION_COOKIE_SECURE"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 REPORT_CACHE = {}
 REPORT_TTL_SECONDS = 30 * 60
+MAX_CACHED_REPORTS = 50
+MAX_CACHED_REPORT_BYTES = 30 * 1024 * 1024
+MAX_SINGLE_REPORT_BYTES = 10 * 1024 * 1024
 
 @app.after_request
 def prevent_cached_private_reports(response):
@@ -106,7 +116,10 @@ def clean_old_reports():
     for key, item in list(REPORT_CACHE.items()):
         if now - item["created"] > REPORT_TTL_SECONDS:
             REPORT_CACHE.pop(key, None)
-    while len(REPORT_CACHE) > 100:
+    def cache_size():
+        return sum(len(item["pdf"]) for item in REPORT_CACHE.values())
+
+    while len(REPORT_CACHE) > MAX_CACHED_REPORTS or cache_size() > MAX_CACHED_REPORT_BYTES:
         oldest = min(REPORT_CACHE, key=lambda k: REPORT_CACHE[k]["created"])
         REPORT_CACHE.pop(oldest, None)
 
@@ -176,6 +189,8 @@ def analyze():
 
         # Only the generated PDF is held temporarily in RAM; uploaded files are never persisted.
         pdf_bytes = report_many(analyzed, question)
+        if len(pdf_bytes) > MAX_SINGLE_REPORT_BYTES:
+            raise ValueError("The generated PDF is larger than the 10 MB download limit. Please use fewer or smaller spreadsheets.")
         clean_old_reports()
         browser_key = session.get("browser_key")
         if not browser_key:
@@ -184,6 +199,7 @@ def analyze():
         report_id = str(uuid.uuid4())
         REPORT_CACHE[report_id] = {"owner": browser_key, "pdf": pdf_bytes, "created": time.time()}
         session["report_id"] = report_id
+        clean_old_reports()
         session.modified = True
 
         total_rows = sum(item["rows"] for item in public_datasets)
