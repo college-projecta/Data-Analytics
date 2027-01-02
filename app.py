@@ -66,7 +66,7 @@ button:disabled{opacity:.6;cursor:wait}.panel h2{margin-top:0}.status{margin:12p
 <form id="analysisForm">
 <input type="hidden" name="csrf_token" id="csrfToken" value="{{ csrf_token }}">
 <label for="file">Choose a CSV, Excel, or ZIP file</label><input id="file" name="file" type="file" accept=".csv,.xlsx,.xls,.xlsm,.zip" required>
-<label for="question">What would you like to know? (optional)</label><textarea id="question" name="question" placeholder="Example: Show total sales by region, find the highest scoring class, or summarize the dataset."></textarea><label for="report_format">Download report as</label><select id="report_format" name="report_format"><option value="pdf" selected>PDF (default)</option><option value="docx">Word (.docx)</option></select>
+<label for="question">What would you like to know? (optional)</label><textarea id="question" name="question" placeholder="For fraud detection enter: Train fraud classification model and evaluate ROC-AUC"></textarea><label for="report_format">Download report as</label><select id="report_format" name="report_format"><option value="none" selected>On-screen only (no report)</option><option value="pdf">PDF</option><option value="docx">Word (.docx)</option></select>
 <p class="file-note">Original files are processed in memory only. ZIP upload analyzes every supported CSV/Excel file and puts each file's results in one combined report.</p>
 <div id="uploadProgress" class="progress-wrap" hidden><progress id="uploadProgressBar" max="100" value="0"></progress><span id="uploadProgressLabel" class="progress-label">Preparing upload…</span></div>
 <div class="actions"><button id="analyzeButton" type="submit">Analyze</button><button id="clearButton" class="secondary" type="button">Clear file</button></div>
@@ -182,7 +182,7 @@ form.addEventListener('submit',async(event)=>{
      const score=document.createElement('button');score.type='button';score.textContent='Predict';const out=document.createElement('p');
      score.addEventListener('click',async()=>{score.disabled=true;try{
       const response=await fetch('/predict',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':document.getElementById('csrfToken').value},body:JSON.stringify({model:m.id,values:fields.map(x=>x.value===''?null:Number(x.value))})});
-      const data=await response.json();if(!response.ok)throw new Error(data.error||'Prediction failed');out.textContent='Model score: '+data.score+'% (not a calibrated probability).';
+      const data=await response.json();if(!response.ok)throw new Error(data.error||'Prediction failed');out.textContent='Prediction: '+data.prediction+' | Model score: '+data.score+'% (not a calibrated probability).';
      }catch(e){out.textContent=e.message;}finally{score.disabled=false;}});
      details.append(score,out);section.appendChild(details);
     }fileBlock.appendChild(section);
@@ -190,12 +190,14 @@ form.addEventListener('submit',async(event)=>{
    container.appendChild(fileBlock);
   }
   const downloadLink=document.getElementById('downloadLink');
+  document.getElementById('downloadArea').hidden=!payload.download_url;
+  if(payload.download_url){
   downloadLink.href=payload.download_url;
   downloadLink.download=payload.download_name;
   downloadLink.textContent='Download '+payload.download_label;
   document.getElementById('downloadTitle').textContent=payload.download_label+' report is ready';
-  document.getElementById('downloadArea').hidden=false;
-  results.hidden=false;statusBox.className='status success';statusBox.textContent='Analysis complete. Your results and '+payload.download_label+' download are ready.';
+  }
+  results.hidden=false;statusBox.className='status success';statusBox.textContent='Analysis complete.'+(payload.download_url?' Report download is ready.':' Results are shown below.');
   results.scrollIntoView({behavior:'smooth',block:'start'});
  }catch(error){
   statusBox.className='status error';statusBox.textContent=error.message;
@@ -299,7 +301,7 @@ def analyze():
         source_datasets = load_uploaded_datasets(uploaded)
         question = request.form.get("question", "").strip()[:2000]
         report_format = request.form.get("report_format", "pdf").strip().lower()
-        if report_format not in {"pdf", "docx"}:
+        if report_format not in {"none", "pdf", "docx"}:
             raise ValueError("Choose PDF or Word as the report format.")
 
         interactive_dashboard = dashboard(source_datasets)
@@ -365,11 +367,17 @@ def analyze():
             report_mimetype = "application/pdf"
             download_name = "prism-analysis-report.pdf"
             download_label = "PDF"
-        else:
+        elif report_format == "docx":
             report_bytes = report_many_word(analyzed, question)
             report_mimetype = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             download_name = "prism-analysis-report.docx"
             download_label = "Word"
+
+        else:
+            report_bytes = b""
+            report_mimetype = "application/octet-stream"
+            download_name = ""
+            download_label = ""
 
         if len(report_bytes) > MAX_SINGLE_REPORT_BYTES:
             raise ValueError("The generated report is larger than the 10 MB download limit. Please use fewer or smaller spreadsheets.")
@@ -391,7 +399,7 @@ def analyze():
         overview = f"{len(public_datasets)} file(s) analyzed · {total_rows:,} total rows"
         return jsonify(
             ok=True, overview=overview, datasets=public_datasets, dashboard=interactive_dashboard,
-            download_url=f"/download/{report_id}", download_name=download_name,
+            download_url=f"/download/{report_id}" if report_format != "none" else None, download_name=download_name,
             download_label=download_label
         )
     except ValueError as exc:
@@ -436,6 +444,6 @@ def predict():
             raise ValueError()
         row = pd.DataFrame([values], columns=model["features"])
         score = float(model["model"].predict_proba(row)[0, 1])
-        return jsonify(score=round(score * 100, 2))
+        return jsonify(score=round(score * 100, 2), prediction="Positive (" + model["positive"] + ")" if score >= 0.5 else "Negative")
     except (ValueError, TypeError, OverflowError):
         return jsonify(error="Enter valid numeric values."), 400
