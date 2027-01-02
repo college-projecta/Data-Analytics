@@ -9,6 +9,7 @@ from werkzeug.utils import secure_filename
 from analysis_engine import load_uploaded_datasets
 from vaccination_dashboard import dashboard
 from report_builder import build_dataset_analysis, report_many, report_many_word
+from predictive_analysis import train_binary
 
 class MemoryOnlyRequest(Request):
     """Keep multipart uploads in RAM; never spool original uploads to temporary disk."""
@@ -168,6 +169,24 @@ form.addEventListener('submit',async(event)=>{
      const tableWrap=document.createElement('div');tableWrap.className='table-wrap';tableWrap.innerHTML=item.table_html;fileBlock.appendChild(tableWrap);
     }
    }
+   if(dataset.model){
+    const m=dataset.model, section=document.createElement('div');section.className='visual-card';
+    const h=document.createElement('h4');h.textContent='Predictive model';section.appendChild(h);
+    if(m.error){const p=document.createElement('p');p.textContent=m.error;section.appendChild(p);}
+    else{
+     const ul=document.createElement('ul');ul.className='finding-list';
+     for(const line of m.lines){const li=document.createElement('li');li.textContent=line;ul.appendChild(li);}section.appendChild(ul);
+     const details=document.createElement('details'), summary=document.createElement('summary');summary.textContent='Score a new transaction';details.appendChild(summary);
+     const fields=[];
+     for(const col of m.columns){const label=document.createElement('label');label.textContent=col;const input=document.createElement('input');input.type='number';input.step='any';input.placeholder='Leave blank for median';label.appendChild(input);details.appendChild(label);fields.push(input);}
+     const score=document.createElement('button');score.type='button';score.textContent='Predict';const out=document.createElement('p');
+     score.addEventListener('click',async()=>{score.disabled=true;try{
+      const response=await fetch('/predict',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':document.getElementById('csrfToken').value},body:JSON.stringify({model:m.id,values:fields.map(x=>x.value===''?null:Number(x.value))})});
+      const data=await response.json();if(!response.ok)throw new Error(data.error||'Prediction failed');out.textContent='Model score: '+data.score+'% (not a calibrated probability).';
+     }catch(e){out.textContent=e.message;}finally{score.disabled=false;}});
+     details.append(score,out);section.appendChild(details);
+    }fileBlock.appendChild(section);
+   }
    container.appendChild(fileBlock);
   }
   const downloadLink=document.getElementById('downloadLink');
@@ -287,9 +306,21 @@ def analyze():
         analyzed = []
         public_datasets = []
         remaining_charts = 0 if interactive_dashboard else 6
+        models = {}
         for filename, df in source_datasets:
             budget = min(2, remaining_charts) if len(source_datasets) > 1 else remaining_charts
             analysis = build_dataset_analysis(filename, df, question, chart_budget=budget)
+            predictive = train_binary(df, question)
+            model_public = None
+            if predictive:
+                if "error" in predictive:
+                    analysis["findings"].insert(0, predictive["error"])
+                    model_public = {"error": predictive["error"]}
+                else:
+                    model_id = str(len(models))
+                    models[model_id] = predictive
+                    analysis["findings"] = predictive["lines"] + analysis["findings"]
+                    model_public = {"id": model_id, "columns": predictive["columns"], "lines": predictive["lines"]}
             remaining_charts -= sum(len(group) for group in analysis["visuals"].values())
             analyzed.append((filename, df, analysis))
 
@@ -311,6 +342,7 @@ def analyze():
 
             public_datasets.append({
                 "name": filename,
+                "model": model_public,
                 "rows": int(analysis["rows"]),
                 "columns": int(analysis["columns"]),
                 "missing": int(analysis["missing"]),
@@ -349,7 +381,7 @@ def analyze():
         report_id = str(uuid.uuid4())
         REPORT_CACHE[report_id] = {
             "owner": browser_key, "content": report_bytes, "mimetype": report_mimetype,
-            "download_name": download_name, "created": time.time()
+            "download_name": download_name, "created": time.time(), "models": models
         }
         session["report_id"] = report_id
         clean_old_reports()
@@ -378,3 +410,32 @@ def download(report_id):
     if not item or not browser_key or report_id_in_session != report_id or item["owner"] != browser_key:
         abort(404)
     return send_file(io.BytesIO(item["content"]), mimetype=item["mimetype"], as_attachment=True, download_name=item["download_name"])
+
+@app.post("/predict")
+def predict():
+    token = session.get("csrf_token", "")
+    supplied = request.headers.get("X-CSRF-Token", "")
+    if not token or not supplied or not secrets.compare_digest(token, supplied):
+        return jsonify(error="Session expired. Analyze the file again."), 403
+    clean_old_reports()
+    item = REPORT_CACHE.get(session.get("report_id"))
+    if not item or item["owner"] != session.get("browser_key"):
+        return jsonify(error="Report expired. Analyze the file again."), 404
+    body = request.get_json(silent=True) or {}
+    model = item.get("models", {}).get(str(body.get("model", "")))
+    if not model:
+        return jsonify(error="Model not found."), 404
+    try:
+        import pandas as pd
+        import math
+        values = body.get("values")
+        if not isinstance(values, list) or len(values) != len(model["features"]):
+            raise ValueError()
+        values = [float("nan") if v is None else float(v) for v in values]
+        if any(math.isinf(v) for v in values):
+            raise ValueError()
+        row = pd.DataFrame([values], columns=model["features"])
+        score = float(model["model"].predict_proba(row)[0, 1])
+        return jsonify(score=round(score * 100, 2))
+    except (ValueError, TypeError, OverflowError):
+        return jsonify(error="Enter valid numeric values."), 400
