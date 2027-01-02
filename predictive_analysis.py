@@ -12,6 +12,8 @@ from sklearn.metrics import roc_auc_score, average_precision_score, confusion_ma
 def train_binary(df, question):
     q = (question or '').lower()
     fraud_target = any(re.sub(r'[\s-]+','_',str(c).lower().strip()) in {'is_fraud','fraud','fraudulent','isfraud'} and df[c].nunique(dropna=True)==2 for c in df.columns)
+    normalized={str(c).strip().lower() for c in df.columns}
+    fraud_target=fraud_target or ('class' in normalized and 'amount' in normalized and 'v1' in normalized)
     if not fraud_target and not re.search(r'fraud|classif|predict|roc.?auc|train.*model', q):
         return None
     aliases = {'class','target','label','is_fraud','fraud','fraudulent','isfraud','outcome'}
