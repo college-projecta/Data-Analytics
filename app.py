@@ -6,7 +6,8 @@ import base64
 import secrets
 from flask import Flask, Request, request, jsonify, render_template_string, send_file, session, abort
 from werkzeug.utils import secure_filename
-from analysis_engine import load_uploaded_datasets, summarize, report_many, report_many_word, chart
+from analysis_engine import load_uploaded_datasets
+from report_builder import build_dataset_analysis, report_many, report_many_word
 
 class MemoryOnlyRequest(Request):
     """Keep multipart uploads in RAM; never spool original uploads to temporary disk."""
@@ -53,7 +54,7 @@ main{max-width:1080px;margin:auto;padding:24px}.hero,.panel{background:linear-gr
 label{display:block;font-weight:600;margin:12px 0 5px}input,textarea{font:inherit;width:100%;max-width:100%;border-radius:12px;padding:13px;background:#11182e;color:white;border:1px solid #8177af;margin:8px 0}
 textarea{min-height:110px;resize:vertical}button,.download{display:inline-block;font:inherit;font-weight:700;border-radius:12px;padding:13px 22px;background:linear-gradient(120deg,#8c70f4,#5c4bc0);color:white;border:0;cursor:pointer;text-decoration:none;margin:10px 0;box-shadow:0 8px 22px #08081788}
 button:disabled{opacity:.6;cursor:wait}.panel h2{margin-top:0}.status{margin:12px 0;padding:12px;border-radius:12px;background:#151b35;color:#d8d1ff;white-space:pre-wrap}.secondary{background:#242c49;box-shadow:none;border:1px solid #696b91}.progress-wrap{margin:10px 0;padding:12px;border-radius:12px;background:#11182e;border:1px solid #55517e}.progress-wrap progress{width:100%;height:14px;accent-color:#9a86ff}.progress-label{display:block;color:#d8d1ff;font-size:.92rem;margin-top:6px}.status.error{color:#ffc6c6;border:1px solid #b65a70}.status.success{color:#baf5d0;border:1px solid #478b71}
-.results{margin-top:22px}.result-block{background:#141b34;border:1px solid #4e4a79;border-radius:16px;padding:16px;margin:16px 0;overflow:hidden}
+.results{margin-top:22px}.metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:10px;margin:14px 0}.metric-card{background:#202949;border:1px solid #555782;border-radius:12px;padding:12px;min-width:0}.metric-card strong{display:block;font-size:1.25rem;color:#f1eaff;overflow-wrap:anywhere}.metric-card span{display:block;color:#c6c4de;font-size:.82rem;margin-top:4px}.finding-list{padding-left:22px;line-height:1.55}.visual-card{background:#10172e;border:1px solid #424a70;border-radius:14px;padding:14px;margin:14px 0}.visual-card h4{margin:0 0 6px}.visual-card p{color:#c6c4de;line-height:1.5}.section-table{margin:12px 0 20px}.section-table h4{margin-bottom:8px}.results{margin-top:22px}.result-block{background:#141b34;border:1px solid #4e4a79;border-radius:16px;padding:16px;margin:16px 0;overflow:hidden}
 .table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.92rem}th,td{border:1px solid #454368;padding:9px;text-align:left;white-space:nowrap}th{background:#2a2c51}img.chart{display:block;width:100%;max-width:760px;height:auto;margin:12px auto;border-radius:12px;background:white;padding:8px}
 .download-area{padding:18px;border:1px solid #4b8e70;border-radius:16px;background:#142b2b;margin-top:20px}.download-area p{color:#caf6dc}
 .file-note{font-size:.9rem;color:#c6c4de}@media(prefers-reduced-motion:reduce){.cube{animation:none}}
@@ -122,12 +123,47 @@ form.addEventListener('submit',async(event)=>{
   for(const dataset of payload.datasets){
    const fileBlock=document.createElement('article');fileBlock.className='result-block';
    const fileHeading=document.createElement('h3');fileHeading.textContent=dataset.name;fileBlock.appendChild(fileHeading);
-   const fileSummary=document.createElement('p');fileSummary.className='muted';fileSummary.textContent=dataset.rows.toLocaleString()+' rows · '+dataset.columns.toLocaleString()+' columns · '+dataset.missing.toLocaleString()+' missing cells';fileBlock.appendChild(fileSummary);
-   for(const item of dataset.results){
-    const heading=document.createElement('h4');heading.textContent=item.title;fileBlock.appendChild(heading);
-    const tableWrap=document.createElement('div');tableWrap.className='table-wrap';tableWrap.innerHTML=item.table_html;fileBlock.appendChild(tableWrap);
-    if(item.chart){
-     const img=document.createElement('img');img.className='chart';img.alt='Analysis chart for '+dataset.name;img.src='data:image/png;base64,'+item.chart;fileBlock.appendChild(img);
+   const fileSummary=document.createElement('p');fileSummary.className='muted';fileSummary.textContent=dataset.executive_summary;fileBlock.appendChild(fileSummary);
+   const metricGrid=document.createElement('div');metricGrid.className='metric-grid';
+   for(const metric of dataset.metrics){
+    const card=document.createElement('div');card.className='metric-card';
+    const value=document.createElement('strong');value.textContent=metric.value;
+    const label=document.createElement('span');label.textContent=metric.label;
+    card.append(value,label);metricGrid.appendChild(card);
+   }
+   fileBlock.appendChild(metricGrid);
+   const findingsTitle=document.createElement('h4');findingsTitle.textContent='Key findings';fileBlock.appendChild(findingsTitle);
+   const findingsList=document.createElement('ul');findingsList.className='finding-list';
+   for(const finding of dataset.findings){const li=document.createElement('li');li.textContent=finding;findingsList.appendChild(li);}
+   fileBlock.appendChild(findingsList);
+   const profileTitle=document.createElement('h4');profileTitle.textContent='Data quality & column profile';fileBlock.appendChild(profileTitle);
+   const profileNote=document.createElement('p');profileNote.className='muted';profileNote.textContent=dataset.quality.missing_cells.toLocaleString()+' missing cells ('+dataset.quality.missing_pct+'%) · '+dataset.quality.duplicates.toLocaleString()+' duplicate rows';fileBlock.appendChild(profileNote);
+   const addTableSection=(title,html)=>{
+    if(!html||html.indexOf('<tr')<0)return;
+    const section=document.createElement('div');section.className='section-table';
+    const heading=document.createElement('h4');heading.textContent=title;section.appendChild(heading);
+    const wrap=document.createElement('div');wrap.className='table-wrap';wrap.innerHTML=html;section.appendChild(wrap);fileBlock.appendChild(section);
+   };
+   addTableSection('Column profile',dataset.profile_html);
+   addTableSection('Numeric measures',dataset.numeric_summary_html);
+   addTableSection('Category breakdown',dataset.categorical_summary_html);
+   addTableSection('Potential class/group balance',dataset.class_summary_html);
+   addTableSection('Notable numeric relationships',dataset.correlation_summary_html);
+   if(dataset.visuals.length){
+    const visualsTitle=document.createElement('h4');visualsTitle.textContent='Visual analysis';fileBlock.appendChild(visualsTitle);
+    for(const visual of dataset.visuals){
+     const visualCard=document.createElement('div');visualCard.className='visual-card';
+     const heading=document.createElement('h4');heading.textContent=visual.title;visualCard.appendChild(heading);
+     const img=document.createElement('img');img.className='chart';img.alt=visual.title;img.src='data:image/png;base64,'+visual.image;visualCard.appendChild(img);
+     const caption=document.createElement('p');caption.textContent=visual.caption;visualCard.appendChild(caption);
+     fileBlock.appendChild(visualCard);
+    }
+   }
+   if(dataset.question_results.length){
+    const questionHeading=document.createElement('h4');questionHeading.textContent='Question-focused analysis';fileBlock.appendChild(questionHeading);
+    for(const item of dataset.question_results){
+     const heading=document.createElement('h5');heading.textContent=item.title;fileBlock.appendChild(heading);
+     const tableWrap=document.createElement('div');tableWrap.className='table-wrap';tableWrap.innerHTML=item.table_html;fileBlock.appendChild(tableWrap);
     }
    }
    container.appendChild(fileBlock);
@@ -244,33 +280,48 @@ def analyze():
         report_format = request.form.get("report_format", "pdf").strip().lower()
         if report_format not in {"pdf", "docx"}:
             raise ValueError("Choose PDF or Word as the report format.")
+
         analyzed = []
         public_datasets = []
-        chart_count = 0
         for filename, df in source_datasets:
-            results = summarize(df, question)
-            if not results:
-                raise ValueError(f"No analyzable columns were found in '{filename}'.")
-            analyzed.append((filename, df, results))
-            blocks = []
-            for title, table in results:
-                image_bytes = chart(table) if chart_count < MAX_CHARTS_PER_ANALYSIS else None
-                if image_bytes:
-                    chart_count += 1
-                blocks.append({
+            analysis = build_dataset_analysis(filename, df, question)
+            analyzed.append((filename, df, analysis))
+
+            visuals = []
+            for visual in analysis["visuals"].values():
+                for item in visual:
+                    visuals.append({
+                        "title": item["title"],
+                        "caption": item["caption"],
+                        "image": base64.b64encode(item["image"]).decode("ascii")
+                    })
+
+            question_results = []
+            for title, table in analysis["question_results"]:
+                question_results.append({
                     "title": str(title),
-                    "table_html": table.head(100).to_html(index=True, escape=True, border=0),
-                    "chart": base64.b64encode(image_bytes).decode("ascii") if image_bytes else None
+                    "table_html": table.head(100).to_html(index=True, escape=True, border=0)
                 })
+
             public_datasets.append({
                 "name": filename,
-                "rows": int(len(df)),
-                "columns": int(len(df.columns)),
-                "missing": int(df.isna().sum().sum()),
-                "results": blocks
+                "rows": int(analysis["rows"]),
+                "columns": int(analysis["columns"]),
+                "missing": int(analysis["missing"]),
+                "executive_summary": analysis["executive_summary"],
+                "metrics": analysis["metrics"],
+                "findings": analysis["findings"],
+                "quality": analysis["quality"],
+                "profile_html": analysis["profile"].to_html(index=False, escape=True, border=0),
+                "numeric_summary_html": analysis["numeric_summary"].to_html(index=False, escape=True, border=0),
+                "categorical_summary_html": analysis["categorical_summary"].to_html(index=False, escape=True, border=0),
+                "class_summary_html": analysis["class_summary"].to_html(index=False, escape=True, border=0),
+                "correlation_summary_html": analysis["correlation_summary"].to_html(index=False, escape=True, border=0),
+                "visuals": visuals,
+                "question_results": question_results
             })
 
-        # Only the generated report is held temporarily in RAM; uploaded files are never persisted.
+        # Only the generated report is held temporarily in RAM; original files are never persisted.
         if report_format == "pdf":
             report_bytes = report_many(analyzed, question)
             report_mimetype = "application/pdf"
@@ -290,20 +341,27 @@ def analyze():
             browser_key = str(uuid.uuid4())
             session["browser_key"] = browser_key
         report_id = str(uuid.uuid4())
-        REPORT_CACHE[report_id] = {"owner": browser_key, "content": report_bytes, "mimetype": report_mimetype, "download_name": download_name, "created": time.time()}
+        REPORT_CACHE[report_id] = {
+            "owner": browser_key, "content": report_bytes, "mimetype": report_mimetype,
+            "download_name": download_name, "created": time.time()
+        }
         session["report_id"] = report_id
         clean_old_reports()
         session.modified = True
 
         total_rows = sum(item["rows"] for item in public_datasets)
         overview = f"{len(public_datasets)} file(s) analyzed · {total_rows:,} total rows"
-        return jsonify(ok=True, overview=overview, datasets=public_datasets, download_url=f"/download/{report_id}", download_name=download_name, download_label=download_label)
+        return jsonify(
+            ok=True, overview=overview, datasets=public_datasets,
+            download_url=f"/download/{report_id}", download_name=download_name,
+            download_label=download_label
+        )
     except ValueError as exc:
         app.logger.info("Upload or analysis rejected: %s", str(exc)[:250])
         return jsonify(ok=False, error=str(exc)[:300]), 400
     except Exception:
-        app.logger.exception("Spreadsheet analysis failed")
-        return jsonify(ok=False, error="The file could not be processed. Check that it is a valid CSV/Excel file or a ZIP containing supported spreadsheets, then try again."), 400
+        app.logger.exception("Structured report generation failed")
+        return jsonify(ok=False, error="The structured analysis report could not be generated. Check the file format and try again with a smaller dataset."), 400
 
 @app.get("/download/<report_id>")
 def download(report_id):
