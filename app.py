@@ -1,72 +1,163 @@
-from flask import Flask, request, render_template_string, send_file
-from io import BytesIO
-import base64
 import os
-import psycopg
+import io
+import time
 import uuid
-from flask import abort
+import base64
+import logging
+from flask import Flask, request, jsonify, render_template_string, send_file, session, abort
 from analysis_engine import load_file, summarize, report, chart
 
 app = Flask(__name__)
+app.secret_key = os.environ.get("SESSION_SECRET") or os.urandom(32)
 app.config["MAX_CONTENT_LENGTH"] = 21 * 1024 * 1024
-PAGE = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prism Data Studio</title>
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SECURE"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+REPORT_CACHE = {}
+REPORT_TTL_SECONDS = 30 * 60
+
+PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prism Data Studio</title>
 <style>
-*{box-sizing:border-box}body{margin:0;font-family:system-ui;color:#f1f0ff;background:radial-gradient(ellipse at 80% 0%,#49377e,#151a36 50%,#080e20);min-height:100vh}main{max-width:1050px;margin:auto;padding:24px}.hero,.panel{background:linear-gradient(145deg,#30375c,#1c2341);border:1px solid #7469a8;border-radius:24px;padding:24px;margin:18px 0;box-shadow:0 16px 40px #05081788}.hero{perspective:700px;overflow:hidden}h1{font-size:clamp(2.2rem,6vw,4.5rem);margin:0;color:#e3dcff}h2{margin-top:0}.cube{float:right;font-size:5rem;color:#bca9ff;text-shadow:7px 8px #55429a;animation:float 4s ease-in-out infinite;transform-style:preserve-3d}@keyframes float{0%,100%{transform:rotateY(-25deg) rotateZ(-12deg) translateY(0)}50%{transform:rotateY(25deg) rotateZ(8deg) translateY(-12px)}}button,select,input,textarea{font:inherit;border-radius:12px;padding:12px;max-width:100%}button{background:#8068e9;color:white;border:0;cursor:pointer;margin:8px 4px 8px 0}input,textarea,select{background:#11182e;color:white;border:1px solid #8177af;margin:8px 0}textarea{width:100%}table{border-collapse:collapse;display:block;overflow:auto;max-width:100%}td,th{padding:8px;border:1px solid #655c99}img{max-width:100%}.muted{color:#c6c4de}@media(prefers-reduced-motion:reduce){.cube{animation:none}}
-</style></head><body><main><section class="hero"><span class="cube">◈</span><h1>Prism Data Studio</h1><p>Upload. Analyze. Visualize.</p></section>
-<section class="panel"><h2>Analyze your data</h2><p class="muted">CSV or Excel • up to 20 MB • no account required</p>
-{% if error %}<p role="alert">{{error}}</p>{% endif %}
-<form method="post" enctype="multipart/form-data" action="/analyze"><label>Choose CSV or Excel file<br><input type="file" name="file" accept=".csv,.xlsx,.xls" required></label>
-<p><label>Optional question<textarea name="question" placeholder="Total sales by region"></textarea></label></p>
-<p class="muted">Reports are shared publicly. Do not upload confidential data.</p><button type="submit">Analyze</button></form>
-<p class="muted">Only the generated report is saved, not the uploaded file.</p></section>
-{% if overview %}<section class="panel"><h2>Results</h2><p>{{overview}}</p>{% for title,table,img in results %}<h3>{{title}}</h3>{{table|safe}}{% if img %}<img src="data:image/png;base64,{{img}}">{% endif %}{% endfor %}{% if report_id %}<p><a href="/reports/{{report_id}}">Download PDF report</a></p>{% endif %}</section>{% endif %}
-<section class="panel"><h2>Shared reports</h2>{% for r in shared %}<p><a href="/reports/{{r[0]}}">Download PDF · {{r[1]}}</a></p>{% else %}<p>No shared reports yet.</p>{% endfor %}</section>
-</main></body></html>"""
-def db():
-    return psycopg.connect(os.environ["DATABASE_URL"])
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,Arial;color:#f1f0ff;background:radial-gradient(ellipse at 80% 0%,#49377e,#151a36 50%,#080e20);min-height:100vh}
+main{max-width:1080px;margin:auto;padding:24px}.hero,.panel{background:linear-gradient(145deg,#30375c,#1c2341);border:1px solid #7469a8;border-radius:24px;padding:24px;margin:18px 0;box-shadow:0 16px 40px #05081788}
+.hero{perspective:900px;overflow:hidden;position:relative}.hero h1{font-size:clamp(2.2rem,6vw,4.5rem);margin:0;color:#e3dcff;letter-spacing:-.04em}
+.hero p,.muted{color:#c6c4de}.cube{float:right;font-size:5rem;color:#bca9ff;text-shadow:7px 8px #55429a;animation:float 4s ease-in-out infinite;transform-style:preserve-3d}
+@keyframes float{0%,100%{transform:rotateY(-25deg) rotateZ(-12deg) translateY(0)}50%{transform:rotateY(25deg) rotateZ(8deg) translateY(-12px)}}
+label{display:block;font-weight:600;margin:12px 0 5px}input,textarea{font:inherit;width:100%;max-width:100%;border-radius:12px;padding:13px;background:#11182e;color:white;border:1px solid #8177af;margin:8px 0}
+textarea{min-height:110px;resize:vertical}button,.download{display:inline-block;font:inherit;font-weight:700;border-radius:12px;padding:13px 22px;background:linear-gradient(120deg,#8c70f4,#5c4bc0);color:white;border:0;cursor:pointer;text-decoration:none;margin:10px 0;box-shadow:0 8px 22px #08081788}
+button:disabled{opacity:.6;cursor:wait}.panel h2{margin-top:0}.status{margin:12px 0;padding:12px;border-radius:12px;background:#151b35;color:#d8d1ff;white-space:pre-wrap}.status.error{color:#ffc6c6;border:1px solid #b65a70}.status.success{color:#baf5d0;border:1px solid #478b71}
+.results{margin-top:22px}.result-block{background:#141b34;border:1px solid #4e4a79;border-radius:16px;padding:16px;margin:16px 0;overflow:hidden}
+.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.92rem}th,td{border:1px solid #454368;padding:9px;text-align:left;white-space:nowrap}th{background:#2a2c51}img.chart{display:block;width:100%;max-width:760px;height:auto;margin:12px auto;border-radius:12px;background:white;padding:8px}
+.download-area{padding:18px;border:1px solid #4b8e70;border-radius:16px;background:#142b2b;margin-top:20px}.download-area p{color:#caf6dc}
+.file-note{font-size:.9rem;color:#c6c4de}@media(prefers-reduced-motion:reduce){.cube{animation:none}}
+</style></head><body><main>
+<section class="hero"><span class="cube">◈</span><h1>Prism Data Studio</h1><p>Upload. Analyze. Visualize. Turn your spreadsheet into a useful report.</p></section>
+<section class="panel"><h2>Analyze your data</h2><p class="muted">CSV or Excel • Maximum 20 MB • No account required</p>
+<form id="analysisForm">
+<label for="file">Choose a CSV or Excel file</label><input id="file" name="file" type="file" accept=".csv,.xlsx,.xls" required>
+<label for="question">What would you like to know? (optional)</label><textarea id="question" name="question" placeholder="Example: Show total sales by region, find the highest scoring class, or summarize the dataset."></textarea>
+<p class="file-note">Your uploaded spreadsheet is processed for analysis and is not saved. Only the generated PDF is temporarily held for your download in this browser session.</p>
+<button id="analyzeButton" type="submit">Analyze</button>
+</form><div id="status" class="status" role="status" hidden></div>
+</section>
+<section id="results" class="panel results" hidden>
+<h2>Analysis results</h2><p id="overview" class="muted"></p><div id="resultBlocks"></div>
+<div id="downloadArea" class="download-area" hidden><h3>Your PDF report is ready</h3><p>This private download is available only in this browser session for up to 30 minutes, or until you return to the home page.</p><a id="downloadLink" class="download" href="#">Download PDF report</a></div>
+</section>
+</main>
+<script>
+const form=document.getElementById('analysisForm'), btn=document.getElementById('analyzeButton');
+const statusBox=document.getElementById('status'), results=document.getElementById('results');
+form.addEventListener('submit',async(event)=>{
+ event.preventDefault();
+ const file=document.getElementById('file').files[0];
+ if(!file){statusBox.hidden=false;statusBox.className='status error';statusBox.textContent='Please choose a CSV or Excel file first.';return;}
+ btn.disabled=true;btn.textContent='Analyzing…';
+ statusBox.hidden=false;statusBox.className='status';statusBox.textContent='Reading your file and analyzing the data…';
+ results.hidden=true;
+ try{
+  const response=await fetch('/analyze',{method:'POST',body:new FormData(form),headers:{'Accept':'application/json'}});
+  const payload=await response.json();
+  if(!response.ok||!payload.ok)throw new Error(payload.error||'Analysis failed. Please check your file and try again.');
+  document.getElementById('overview').textContent=payload.overview;
+  const container=document.getElementById('resultBlocks');container.replaceChildren();
+  for(const item of payload.results){
+   const block=document.createElement('article');block.className='result-block';
+   const heading=document.createElement('h3');heading.textContent=item.title;block.appendChild(heading);
+   const tableWrap=document.createElement('div');tableWrap.className='table-wrap';tableWrap.innerHTML=item.table_html;block.appendChild(tableWrap);
+   if(item.chart){
+    const img=document.createElement('img');img.className='chart';img.alt='Analysis chart';img.src='data:image/png;base64,'+item.chart;block.appendChild(img);
+   }
+   container.appendChild(block);
+  }
+  document.getElementById('downloadLink').href=payload.download_url;
+  document.getElementById('downloadArea').hidden=false;
+  results.hidden=false;statusBox.className='status success';statusBox.textContent='Analysis complete. Your results and PDF download are ready.';
+  results.scrollIntoView({behavior:'smooth',block:'start'});
+ }catch(error){
+  statusBox.className='status error';statusBox.textContent=error.message;
+ }finally{btn.disabled=false;btn.textContent='Analyze';}
+});
+</script></body></html>"""
 
-def shared_reports():
-    try:
-        with db() as c:
-            c.execute("CREATE TABLE IF NOT EXISTS shared_reports (id TEXT PRIMARY KEY, created TIMESTAMPTZ DEFAULT now(), pdf BYTEA NOT NULL)")
-            return c.execute("SELECT id, to_char(created AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM shared_reports ORDER BY created DESC LIMIT 50").fetchall()
-    except Exception:
-        return []
-
-def render(**kw):
-    return render_template_string(PAGE, shared=shared_reports(), **kw)
-
-@app.get("/reports/<rid>")
-def download(rid):
-    with db() as c:
-        row = c.execute("SELECT pdf FROM shared_reports WHERE id=%s", (rid,)).fetchone()
-    if not row: abort(404)
-    return send_file(BytesIO(bytes(row[0])), mimetype="application/pdf", as_attachment=True, download_name="analysis-report.pdf")
+def clean_old_reports():
+    now = time.time()
+    for key, item in list(REPORT_CACHE.items()):
+        if now - item["created"] > REPORT_TTL_SECONDS:
+            REPORT_CACHE.pop(key, None)
+    while len(REPORT_CACHE) > 100:
+        oldest = min(REPORT_CACHE, key=lambda k: REPORT_CACHE[k]["created"])
+        REPORT_CACHE.pop(oldest, None)
 
 @app.get("/")
 def home():
-    return render()
+    # Visiting the home page clears this browser's previous private report.
+    old_id = session.pop("report_id", None)
+    if old_id:
+        REPORT_CACHE.pop(old_id, None)
+    return render_template_string(PAGE)
+
 @app.get("/healthz")
 def health():
     return "ok", 200
+
 @app.post("/analyze")
 def analyze():
     f = request.files.get("file")
-    if not f or not f.filename or not f.filename.lower().endswith((".csv",".xlsx",".xls")):
-        return render(error="Choose a CSV or Excel file."), 400
+    if not f or not f.filename:
+        return jsonify(ok=False, error="Please choose a CSV or Excel file first."), 400
+    if not f.filename.lower().endswith((".csv", ".xlsx", ".xls")):
+        return jsonify(ok=False, error="Unsupported file type. Upload CSV, XLSX, or XLS."), 400
     try:
         df = load_file(f)
-        if df.empty or len(df)>100000: raise ValueError("Provide 1–100,000 rows.")
-        question = request.form.get("question","")[:2000]
+        if df.empty:
+            return jsonify(ok=False, error="This file has no data rows. Please choose another file."), 400
+        if len(df) > 100000:
+            return jsonify(ok=False, error="The file contains more than 100,000 rows. Please use a smaller file."), 400
+        question = request.form.get("question", "").strip()[:2000]
         results = summarize(df, question)
-        rid = str(uuid.uuid4())
-        data = report(df, "Shared analysis", results, question, "PDF")
-        with db() as c:
-            c.execute("INSERT INTO shared_reports (id,pdf) VALUES (%s,%s)", (rid,data))
+        if not results:
+            return jsonify(ok=False, error="No analyzable columns were found in this file."), 400
+
+        # Create a private, temporary PDF. Neither the uploaded file nor PDF is written to persistent storage.
+        pdf_bytes = report(df, f.filename, results, question, "PDF")
+        clean_old_reports()
+        browser_key = session.get("browser_key")
+        if not browser_key:
+            browser_key = str(uuid.uuid4())
+            session["browser_key"] = browser_key
+        previous = session.pop("report_id", None)
+        if previous:
+            REPORT_CACHE.pop(previous, None)
+        report_id = str(uuid.uuid4())
+        REPORT_CACHE[report_id] = {"owner": browser_key, "pdf": pdf_bytes, "created": time.time()}
+        session["report_id"] = report_id
+
         display = []
         for title, table in results:
             img = chart(table)
-            display.append((title, table.head(100).to_html(escape=True), base64.b64encode(img).decode() if img else None))
-        return render(report_id=rid, overview=f"{len(df)} rows | {len(df.columns)} columns", results=display)
-    except Exception:
-        return render(error="Unable to analyze this file. Check the file and column names."), 400
+            display.append({
+                "title": str(title),
+                "table_html": table.head(100).to_html(index=True, escape=True, border=0),
+                "chart": base64.b64encode(img).decode("ascii") if img else None
+            })
+        session.modified = True
+        return jsonify(ok=True, overview=f"{f.filename} · {len(df):,} rows · {len(df.columns)} columns · {int(df.isna().sum().sum()):,} missing cells", results=display, download_url=f"/download/{report_id}")
+    except Exception as exc:
+        app.logger.exception("Spreadsheet analysis failed")
+        msg = str(exc).strip()
+        if not msg:
+            msg = "Unexpected processing error."
+        return jsonify(ok=False, error=f"Could not analyze this file: {type(exc).__name__}: {msg[:300]}"), 400
+
+@app.get("/download/<report_id>")
+def download(report_id):
+    clean_old_reports()
+    browser_key = session.get("browser_key")
+    report_id_in_session = session.get("report_id")
+    item = REPORT_CACHE.get(report_id)
+    if not item or not browser_key or report_id_in_session != report_id or item["owner"] != browser_key:
+        abort(404)
+    return send_file(io.BytesIO(item["pdf"]), mimetype="application/pdf", as_attachment=True, download_name="prism-analysis-report.pdf")
