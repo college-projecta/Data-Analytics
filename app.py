@@ -62,6 +62,55 @@ button:disabled{opacity:.6;cursor:wait}.panel h2{margin-top:0}.status{margin:12p
 .file-note{font-size:.9rem;color:#c6c4de}@media(prefers-reduced-motion:reduce){.cube{animation:none}}
 </style></head><body><main>
 <section class="hero"><span class="cube">◈</span><h1>Prism Data Studio</h1><p>Upload. Analyze. Visualize. Turn your spreadsheet into a useful report.</p></section>
+<style>
+[hidden]{display:none!important}
+.lab{position:relative;overflow:hidden;display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:18px;background:radial-gradient(ellipse at 65% 40%,#37306a,#10152e 70%);border:1px solid #8174c6;border-radius:24px;padding:18px;margin:16px 0;box-shadow:0 12px 40px #090b21}
+.lab svg{width:100%;max-height:250px;filter:drop-shadow(0 0 12px #7770ff55)}
+.lab .orbit{transform-origin:180px 130px;animation:orbit 12s linear infinite}
+.lab .scan{animation:scan 3s ease-in-out infinite alternate}
+.lab .sheet{animation:sheet 3s ease-in-out infinite}
+.lab .sheet.two{animation-delay:1s}.lab .sheet.three{animation-delay:2s}
+.lab .bot{animation:bob 2.4s ease-in-out infinite;transform-origin:170px 100px}
+.lab .beam{animation:blink 1.5s ease-in-out infinite}
+@keyframes orbit{to{transform:rotate(360deg)}}@keyframes scan{to{transform:translateY(62px)}}@keyframes sheet{50%{transform:translateY(-9px)}}@keyframes bob{50%{transform:translateY(-7px)}}@keyframes blink{50%{opacity:.35}}
+.lab small{color:#a7baff;letter-spacing:.15em}.lab h2{margin:6px 0}.lab p{color:#d0d1f0}.lab .chip{display:inline-block;border:1px solid #6665a0;border-radius:20px;padding:5px 10px;margin:3px;font-size:.8rem;color:#dcd9ff}
+.lab.paused *{animation-play-state:paused!important}
+#fileDock{display:flex;align-items:center;gap:12px;border:1px solid #6861a2;border-radius:14px;padding:12px;background:#151b35;overflow-wrap:anywhere}
+#fileDock .fileicon{font-size:2rem;color:#b8a6ff}
+@media(max-width:620px){.lab{grid-template-columns:1fr}.lab svg{max-height:185px}}
+@media(prefers-reduced-motion:reduce){.lab *{animation:none!important}}
+</style>
+<section class="lab" id="agentLab" aria-label="Animated data analysis agent">
+<svg viewBox="0 0 360 240" role="img" aria-label="Animated robot scanning floating data files">
+<defs><linearGradient id="metal" x2=".8" y2="1"><stop stop-color="#d4d8ff"/><stop offset=".45" stop-color="#8c83e9"/><stop offset="1" stop-color="#423b86"/></linearGradient><linearGradient id="glow" x2="0" y2="1"><stop stop-color="#73eaff" stop-opacity=".8"/><stop offset="1" stop-color="#73eaff" stop-opacity="0"/></linearGradient></defs>
+<ellipse cx="180" cy="208" rx="115" ry="20" fill="#111630" stroke="#7773cb"/>
+<ellipse cx="180" cy="208" rx="85" ry="12" fill="none" stroke="#8c81ff" stroke-dasharray="5 8"/>
+<g class="sheet"><path d="M28 65 L73 52 88 110 43 123Z" fill="#292e60" stroke="#9d9aff"/><path d="M39 76l29-8m-26 19 29-8m-26 19 29-8" stroke="#8ceaff" stroke-width="3"/></g>
+<g class="sheet two"><path d="M276 43l49 12-12 62-49-12Z" fill="#343269" stroke="#ad9aff"/><path d="M283 60l28 7m-31 4 28 7m-31 4 22 6" stroke="#b8b2ff" stroke-width="3"/></g>
+<g class="sheet three"><path d="M274 137l46-9 10 49-46 9Z" fill="#282d59" stroke="#8c9fff"/><path d="M285 150l28-5m-26 14 28-5m-26 14 19-4" stroke="#79e4fa" stroke-width="3"/></g>
+<g class="bot"><path d="M132 139 Q130 115 153 108 L205 108 Q230 116 228 143 L220 176 Q180 195 140 176Z" fill="url(#metal)" stroke="#c1b8ff" stroke-width="2"/>
+<path d="M144 120l-25 26 9 14 25-19m61-21 27 21-8 16-25-15" fill="url(#metal)" stroke="#b7aaff" stroke-width="2"/>
+<rect x="133" y="47" width="94" height="69" rx="26" fill="url(#metal)" stroke="#d0c7ff" stroke-width="2"/>
+<rect x="143" y="63" width="74" height="37" rx="15" fill="#121c3e"/>
+<g fill="#7df4ff"><rect x="154" y="75" width="18" height="8" rx="4"/><rect x="188" y="75" width="18" height="8" rx="4"/></g>
+<path d="M180 47V31" stroke="#c5baff" stroke-width="4"/><circle cx="180" cy="28" r="5" fill="#7df4ff"/>
+<circle cx="180" cy="144" r="12" fill="#1c2650" stroke="#9b9dff"/><path d="M180 135l7 9-7 9-7-9Z" fill="#80efff"/>
+<path d="M154 181l-6 14h24l4-12m15 0 4 12h24l-8-14" fill="url(#metal)" stroke="#b8b1ff"/></g>
+<g class="beam"><path d="M144 83L79 61 86 116Z" fill="url(#glow)"/><path d="M145 83L82 87" stroke="#7df4ff" stroke-width="2"/></g>
+<path class="scan" d="M35 48h55" stroke="#6df5ff" stroke-width="2" opacity=".8"/>
+</svg>
+<div><small>PRISM • AGENT LAB</small><h2>Data Explorer</h2><p id="agentStatus" role="status">Ready to inspect your dataset.</p><span class="chip">File scanner</span><span class="chip">ML analysis</span><button type="button" class="secondary" id="motionToggle">Pause animation</button></div>
+</section>
+<script>
+(function(){
+const lab=document.getElementById('agentLab'), msg=document.getElementById('agentStatus'), file=document.getElementById('file');
+document.getElementById('motionToggle').onclick=function(){lab.classList.toggle('paused');this.textContent=lab.classList.contains('paused')?'Play animation':'Pause animation'};
+file.addEventListener('change',()=>{msg.textContent=file.files[0]?'Selected: '+file.files[0].name:'Ready to inspect your dataset.'});
+document.getElementById('analysisForm').addEventListener('submit',()=>{if(file.files.length)msg.textContent='Analyzing your dataset…';});
+new MutationObserver(()=>{const b=document.getElementById('analyzeButton');if(!b.disabled&&file.files.length){const result=document.getElementById('results');msg.textContent=result.hidden?'Analysis finished or stopped. Check status below.':'Analysis results ready.';}}).observe(document.getElementById('analyzeButton'),{attributes:true,attributeFilter:['disabled']});
+document.getElementById('clearButton').addEventListener('click',()=>{msg.textContent='Ready to inspect your dataset.'});
+})();
+</script>
 <section class="panel"><h2>Analyze your data</h2><p class="muted">CSV, Excel, or ZIP • Maximum 100 MB • No account required</p>
 <form id="analysisForm">
 <input type="hidden" name="csrf_token" id="csrfToken" value="{{ csrf_token }}">
