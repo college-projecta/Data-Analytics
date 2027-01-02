@@ -34,7 +34,7 @@ def _read_table(filename, data):
             except UnicodeDecodeError:
                 df = pd.read_csv(BytesIO(data), nrows=MAX_ROWS + 1, encoding="cp1252", low_memory=False)
         else:
-            df = pd.read_excel(BytesIO(data))
+            df = pd.read_excel(BytesIO(data), nrows=MAX_ROWS + 1)
     except (pd.errors.EmptyDataError, zipfile.BadZipFile, ValueError, ImportError) as exc:
         raise ValueError(f"Could not read '{PurePosixPath(filename).name}'. Make sure it is a valid CSV or Excel file.") from exc
     except Exception as exc:
