@@ -18,32 +18,54 @@ def load_file(upload):
     return pd.read_excel(BytesIO(data), nrows=100001)
 
 def summarize(df, question):
-    """Deterministic, local analysis. No invented labels or predictions."""
-    result = []
-    if not question.strip():
+    """Deterministic analysis over the uploaded data; never invents records or labels."""
+    q = (question or "").strip().casefold()
+    normalized_question = re.sub(r"[^a-z0-9]+", " ", q).strip()
+    matched = []
+    if normalized_question:
         for col in df.columns:
-            s = df[col]
-            if pd.api.types.is_numeric_dtype(s):
-                result.append((str(col), s.describe().to_frame("value")))
+            normalized_col = re.sub(r"[^a-z0-9]+", " ", str(col).casefold()).strip()
+            if normalized_col and (normalized_col in normalized_question or normalized_col.replace(" ", "") in normalized_question.replace(" ", "")):
+                matched.append(col)
+
+    # If the user's wording does not mention an exact column name, still show
+    # an honest automatic overview instead of returning an empty page.
+    use_automatic = not q or not matched
+    result = []
+    if use_automatic:
+        if q:
+            result.append(("Question note", pd.DataFrame({
+                "Details": ["No exact column name was found in the question. Showing an automatic overview of the uploaded data instead."]
+            })))
+        for col in df.columns:
+            series = df[col]
+            if pd.api.types.is_numeric_dtype(series):
+                stats = series.describe().to_frame("value")
+                result.append((f"{col} · numeric summary", stats))
             else:
-                result.append((str(col), s.fillna("(missing)").astype(str).value_counts().head(15).to_frame("count")))
+                counts = series.fillna("(missing)").astype(str).value_counts().head(15).to_frame("count")
+                result.append((f"{col} · most common values", counts))
+        if not result:
+            raise ValueError("No columns with analyzable data were found.")
         return result
-    q = question.casefold()
-    matched = [c for c in df.columns if str(c).casefold().replace("_"," ") in q]
-    if not matched:
-        raise ValueError("No column names matched. Include the exact column names in your question.")
+
     numeric = [c for c in matched if pd.api.types.is_numeric_dtype(df[c])]
     groups = [c for c in matched if c not in numeric]
+    wants_mean = any(w in normalized_question.split() for w in ["average", "mean", "avg"])
+    wants_sum = any(w in normalized_question.split() for w in ["sum", "total"])
     if groups:
-        if numeric and any(w in q for w in ["sum","total","average","mean"]):
-            agg = "mean" if any(w in q for w in ["average","mean"]) else "sum"
+        if numeric and (wants_sum or wants_mean):
+            agg = "mean" if wants_mean else "sum"
             table = df.groupby(groups, dropna=False)[numeric].agg(agg).reset_index()
+            result.append((f"{agg.title()} by " + ", ".join(map(str, groups)), table.head(100)))
         else:
             table = df.groupby(groups, dropna=False).size().reset_index(name="count")
-        result.append(("Requested grouping", table.head(100)))
-    else:
-        for c in numeric:
-            result.append((str(c), df[c].describe().to_frame("value")))
+            result.append(("Record count by " + ", ".join(map(str, groups)), table.head(100)))
+    if numeric and not (groups and (wants_sum or wants_mean)):
+        for col in numeric:
+            result.append((f"{col} · numeric summary", df[col].describe().to_frame("value")))
+    if not result:
+        raise ValueError("The selected columns could not be analyzed.")
     return result
 
 def chart(table):
