@@ -16,6 +16,14 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 REPORT_CACHE = {}
 REPORT_TTL_SECONDS = 30 * 60
 
+@app.after_request
+def prevent_cached_private_reports(response):
+    # Avoid browser caches resurrecting a previous results page after returning home.
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Prism Data Studio</title>
