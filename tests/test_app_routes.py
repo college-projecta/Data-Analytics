@@ -224,3 +224,13 @@ def test_clear_session_requires_csrf(client):
     csrf(client)
     response = client.post("/clear")
     assert response.status_code == 400
+
+
+def test_analyze_upload_ui_has_progress_and_size_guard(client):
+    page = client.get("/")
+    assert page.status_code == 200
+    assert b"uploadProgress" in page.data
+    assert b"XMLHttpRequest" in page.data
+    assert b"20 * 1024 * 1024" in page.data
+    assert b"115000" in page.data
+    assert b"fetch('/analyze'" not in page.data
