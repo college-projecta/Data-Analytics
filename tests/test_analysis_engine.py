@@ -121,3 +121,36 @@ def test_combined_pdf_contains_all_datasets():
     pdf = engine.report_many(datasets, "show overview")
     assert pdf.startswith(b"%PDF")
     assert len(pdf) > 500
+
+
+def test_excel_enforces_row_limit_during_read(monkeypatch):
+    monkeypatch.setattr(engine, "MAX_ROWS", 1)
+    with pytest.raises(ValueError, match="more than 1 rows"):
+        engine.load_uploaded_datasets(upload("scores.xlsx", xlsx_bytes()))
+
+
+def test_zip_rejects_excessive_compression_ratio():
+    highly_compressed = zip_bytes([("large.csv", b"col\n" + b"a\n" * 50000)])
+    with pytest.raises(ValueError, match="compression ratio is too high"):
+        engine.load_uploaded_datasets(upload("ratio.zip", highly_compressed))
+
+
+def test_zip_rejects_symbolic_links():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        info = zipfile.ZipInfo("link.csv")
+        info.external_attr = (0o120777 << 16)
+        archive.writestr(info, csv_bytes())
+    with pytest.raises(ValueError, match="symbolic link"):
+        engine.load_uploaded_datasets(upload("symlink.zip", buf.getvalue()))
+
+
+def test_zip_rejects_too_many_archive_entries(monkeypatch):
+    monkeypatch.setattr(engine, "MAX_ZIP_ENTRIES", 2)
+    archive = zip_bytes([
+        ("one.txt", b"1"),
+        ("two.txt", b"2"),
+        ("three.txt", b"3"),
+    ])
+    with pytest.raises(ValueError, match="too many entries"):
+        engine.load_uploaded_datasets(upload("entries.zip", archive))
