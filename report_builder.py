@@ -120,7 +120,7 @@ def _chart(title, caption, draw, figsize=(7.4, 3.5)):
         for side in ("top", "right"):
             ax.spines[side].set_visible(False)
         buf = BytesIO()
-        fig.savefig(buf, format="png", dpi=145, bbox_inches="tight", facecolor="white")
+        fig.savefig(buf, format="png", dpi=95, bbox_inches="tight", facecolor="white")
         return {"title": title, "caption": caption, "image": buf.getvalue()}
     finally:
         plt.close(fig)
