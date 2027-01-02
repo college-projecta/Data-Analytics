@@ -26,6 +26,7 @@ REPORT_TTL_SECONDS = 30 * 60
 MAX_CACHED_REPORTS = 50
 MAX_CACHED_REPORT_BYTES = 30 * 1024 * 1024
 MAX_SINGLE_REPORT_BYTES = 10 * 1024 * 1024
+MAX_CHARTS_PER_ANALYSIS = 40
 
 @app.after_request
 def prevent_cached_private_reports(response):
@@ -166,6 +167,7 @@ def analyze():
         question = request.form.get("question", "").strip()[:2000]
         analyzed = []
         public_datasets = []
+        chart_count = 0
         for filename, df in source_datasets:
             results = summarize(df, question)
             if not results:
@@ -173,7 +175,9 @@ def analyze():
             analyzed.append((filename, df, results))
             blocks = []
             for title, table in results:
-                image_bytes = chart(table)
+                image_bytes = chart(table) if chart_count < MAX_CHARTS_PER_ANALYSIS else None
+                if image_bytes:
+                    chart_count += 1
                 blocks.append({
                     "title": str(title),
                     "table_html": table.head(100).to_html(index=True, escape=True, border=0),
