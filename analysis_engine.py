@@ -20,6 +20,7 @@ MAX_ZIP_ENTRIES = 100
 MAX_SPREADSHEETS_IN_ZIP = 25
 MAX_SINGLE_FILE_BYTES = 60 * 1024 * 1024
 MAX_ROWS = 100_000
+MAX_TOTAL_ROWS_IN_ZIP = 200_000
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xls", ".xlsm"}
 
 
@@ -98,6 +99,7 @@ def _read_zip(data):
             raise ValueError(f"The ZIP contains more than {MAX_SPREADSHEETS_IN_ZIP} supported spreadsheets.")
 
         # Nothing is extracted to disk. Each member is read directly into memory.
+        total_rows = 0
         for info in candidates:
             try:
                 member_data = archive.read(info)
@@ -106,6 +108,9 @@ def _read_zip(data):
             if len(member_data) != info.file_size:
                 raise ValueError(f"'{PurePosixPath(info.filename).name}' is incomplete.")
             df = _read_table(info.filename, member_data)
+            total_rows += len(df)
+            if total_rows > MAX_TOTAL_ROWS_IN_ZIP:
+                raise ValueError(f"The ZIP contains more than {MAX_TOTAL_ROWS_IN_ZIP:,} total data rows.")
             display_name = PurePosixPath(info.filename.replace("\\", "/")).name
             datasets.append((display_name, df))
 
