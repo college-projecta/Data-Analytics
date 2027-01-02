@@ -7,6 +7,7 @@ import secrets
 from flask import Flask, Request, request, jsonify, render_template_string, send_file, session, abort
 from werkzeug.utils import secure_filename
 from analysis_engine import load_uploaded_datasets
+from vaccination_dashboard import dashboard
 from report_builder import build_dataset_analysis, report_many, report_many_word
 
 class MemoryOnlyRequest(Request):
@@ -120,6 +121,7 @@ form.addEventListener('submit',async(event)=>{
   progressLabel.textContent='Preparing your report…';
   document.getElementById('overview').textContent=payload.overview;
   const container=document.getElementById('resultBlocks');container.replaceChildren();
+  if(payload.dashboard)renderVaccinationDashboard(payload.dashboard,container);
   for(const dataset of payload.datasets){
    const fileBlock=document.createElement('article');fileBlock.className='result-block';
    const fileHeading=document.createElement('h3');fileHeading.textContent=dataset.name;fileBlock.appendChild(fileHeading);
@@ -201,7 +203,7 @@ document.getElementById('clearButton').addEventListener('click',async()=>{
   clearButton.disabled=false;
  }
 });
-</script></body></html>"""
+</script><script src="/static/vaccination.js"></script></body></html>"""
 
 def clean_old_reports():
     now = time.time()
@@ -355,7 +357,7 @@ def analyze():
         total_rows = sum(item["rows"] for item in public_datasets)
         overview = f"{len(public_datasets)} file(s) analyzed · {total_rows:,} total rows"
         return jsonify(
-            ok=True, overview=overview, datasets=public_datasets,
+            ok=True, overview=overview, datasets=public_datasets, dashboard=dashboard(source_datasets),
             download_url=f"/download/{report_id}", download_name=download_name,
             download_label=download_label
         )
