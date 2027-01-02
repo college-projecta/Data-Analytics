@@ -14,16 +14,16 @@ from reportlab.lib.units import inch
 from docx import Document
 from docx.shared import Inches
 
-MAX_UPLOAD_BYTES = 20 * 1024 * 1024
-MAX_UNZIPPED_BYTES = 100 * 1024 * 1024
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+MAX_UNZIPPED_BYTES = 200 * 1024 * 1024
 MAX_ZIP_ENTRIES = 100
 MAX_SPREADSHEETS_IN_ZIP = 25
-MAX_SINGLE_FILE_BYTES = 60 * 1024 * 1024
-MAX_ROWS = 100_000
-MAX_TOTAL_ROWS_IN_ZIP = 200_000
+MAX_SINGLE_FILE_BYTES = 200 * 1024 * 1024
+MAX_ROWS = 300_000
+MAX_TOTAL_ROWS_IN_ZIP = 300_000
 MAX_COLUMNS_PER_FILE = 250
-MAX_CELLS_PER_FILE = 2_000_000
-MAX_TOTAL_CELLS_IN_ZIP = 3_000_000
+MAX_CELLS_PER_FILE = 10_000_000
+MAX_TOTAL_CELLS_IN_ZIP = 10_000_000
 MAX_EXCEL_ARCHIVE_BYTES = 100 * 1024 * 1024
 MAX_EXCEL_ARCHIVE_ENTRIES = 1000
 MAX_EXCEL_COMPRESSION_RATIO = 500
@@ -129,7 +129,7 @@ def _read_zip(data):
                 raise ValueError(f"'{path.name}' is larger than the allowed uncompressed size.")
             total_size += info.file_size
             if total_size > MAX_UNZIPPED_BYTES:
-                raise ValueError("The ZIP expands beyond the 100 MB safety limit.")
+                raise ValueError("The ZIP expands beyond the 200 MB safety limit.")
             if info.file_size and info.compress_size == 0:
                 raise ValueError("The ZIP contains a suspicious compressed entry.")
             if info.compress_size and info.file_size / info.compress_size > 200:
@@ -168,7 +168,7 @@ def load_uploaded_datasets(upload):
     """Read one CSV/Excel file or every supported spreadsheet in a ZIP, entirely in memory."""
     data = upload.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
-        raise ValueError("Maximum upload size is 20 MB.")
+        raise ValueError("Maximum upload size is 100 MB.")
     if not data:
         raise ValueError("The selected file is empty.")
 
