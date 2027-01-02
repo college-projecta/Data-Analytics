@@ -452,6 +452,6 @@ def predict():
             raise ValueError()
         row = pd.DataFrame([values], columns=model["features"])
         score = float(model["model"].predict_proba(row)[0, 1])
-        return jsonify(score=round(score * 100, 2), prediction="Positive (" + model["positive"] + ")" if score >= 0.5 else "Negative")
+        return jsonify(score=round(score * 100, 2), prediction=("Fraud" if score >= 0.5 else "Genuine") if model["positive"].lower() in {"1", "fraud", "fraudulent", "true", "yes"} else ("Positive (" + model["positive"] + ")" if score >= 0.5 else "Negative"))
     except (ValueError, TypeError, OverflowError):
         return jsonify(error="Enter valid numeric values."), 400
