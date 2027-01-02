@@ -126,9 +126,11 @@ def _chart(title, caption, draw, figsize=(7.4, 3.5)):
         plt.close(fig)
 
 
-def _make_visuals(df, numeric, categorical, dates, target):
+def _make_visuals(df, numeric, categorical, dates, target, chart_budget=6):
     visuals = {"balance": [], "amounts": [], "distributions": [], "trends": [], "relationships": [], "categories": []}
 
+    if chart_budget <= 0:
+        return visuals
     if target is not None:
         counts = df[target].fillna("(missing)").astype(str).value_counts().head(10)
         if len(counts) >= 2:
@@ -153,6 +155,8 @@ def _make_visuals(df, numeric, categorical, dates, target):
     numeric_var = [c for c in numeric if df[c].nunique(dropna=True) >= 3]
     numeric_var = sorted(numeric_var, key=lambda c: float(df[c].std()) if pd.notna(df[c].std()) else 0, reverse=True)
     for col in numeric_var[:2]:
+        if sum(map(len, visuals.values())) >= chart_budget:
+            break
         vals = pd.to_numeric(df[col], errors="coerce").dropna()
         if len(vals) < 4:
             continue
@@ -170,7 +174,7 @@ def _make_visuals(df, numeric, categorical, dates, target):
             draw_hist
         ))
 
-    if target is not None and numeric_var:
+    if target is not None and numeric_var and sum(map(len, visuals.values())) < chart_budget:
         col = numeric_var[0]
         groups, labels = [], []
         for label, part in df.groupby(target, dropna=False, sort=False):
@@ -195,7 +199,7 @@ def _make_visuals(df, numeric, categorical, dates, target):
                 draw_box
             ))
 
-    if dates:
+    if dates and sum(map(len, visuals.values())) < chart_budget:
         date_col = next(iter(dates))
         counts = pd.DataFrame({"date": dates[date_col]}).dropna()
         if len(counts) >= 4:
@@ -215,7 +219,7 @@ def _make_visuals(df, numeric, categorical, dates, target):
                     draw_time
                 ))
 
-    if len(numeric) >= 2:
+    if len(numeric) >= 2 and sum(map(len, visuals.values())) < chart_budget:
         corr = df[numeric[:12]].corr(numeric_only=True)
         pairs = []
         for i, left in enumerate(corr.columns):
@@ -240,7 +244,7 @@ def _make_visuals(df, numeric, categorical, dates, target):
             ))
 
     cat_options = [c for c in categorical if c != target and 2 <= df[c].nunique(dropna=True) <= 20]
-    if cat_options:
+    if cat_options and sum(map(len, visuals.values())) < chart_budget:
         col = cat_options[0]
         counts = df[col].fillna("(missing)").astype(str).value_counts().head(10).sort_values()
         def draw_cat(_fig, ax, counts=counts):
@@ -258,7 +262,7 @@ def _make_visuals(df, numeric, categorical, dates, target):
     return visuals
 
 
-def build_dataset_analysis(filename, df, question=""):
+def build_dataset_analysis(filename, df, question="", chart_budget=6):
     rows, col_count = len(df), len(df.columns)
     total_cells = max(1, rows * col_count)
     missing_by_col = df.isna().sum()
@@ -369,7 +373,7 @@ def build_dataset_analysis(filename, df, question=""):
     if len(findings) < 4:
         findings.append("No dominant statistical pattern was detected by the standard checks; review the charts and column profile for context.")
 
-    visuals = _make_visuals(df, numeric, categorical, dates, target)
+    visuals = _make_visuals(df, numeric, categorical, dates, target, chart_budget)
     remaining_visuals = MAX_VISUALS_PER_DATASET
     for group in ("balance", "amounts", "distributions", "trends", "relationships", "categories"):
         visuals[group] = visuals[group][:remaining_visuals]
