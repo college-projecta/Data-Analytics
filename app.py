@@ -283,8 +283,11 @@ def analyze():
 
         analyzed = []
         public_datasets = []
+        remaining_charts = 6
         for filename, df in source_datasets:
-            analysis = build_dataset_analysis(filename, df, question)
+            budget = min(2, remaining_charts) if len(source_datasets) > 1 else remaining_charts
+            analysis = build_dataset_analysis(filename, df, question, chart_budget=budget)
+            remaining_charts -= sum(len(group) for group in analysis["visuals"].values())
             analyzed.append((filename, df, analysis))
 
             visuals = []
