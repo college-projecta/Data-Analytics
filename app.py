@@ -283,9 +283,10 @@ def analyze():
         if report_format not in {"pdf", "docx"}:
             raise ValueError("Choose PDF or Word as the report format.")
 
+        interactive_dashboard = dashboard(source_datasets)
         analyzed = []
         public_datasets = []
-        remaining_charts = 6
+        remaining_charts = 0 if interactive_dashboard else 6
         for filename, df in source_datasets:
             budget = min(2, remaining_charts) if len(source_datasets) > 1 else remaining_charts
             analysis = build_dataset_analysis(filename, df, question, chart_budget=budget)
@@ -357,7 +358,7 @@ def analyze():
         total_rows = sum(item["rows"] for item in public_datasets)
         overview = f"{len(public_datasets)} file(s) analyzed · {total_rows:,} total rows"
         return jsonify(
-            ok=True, overview=overview, datasets=public_datasets, dashboard=dashboard(source_datasets),
+            ok=True, overview=overview, datasets=public_datasets, dashboard=interactive_dashboard,
             download_url=f"/download/{report_id}", download_name=download_name,
             download_label=download_label
         )
