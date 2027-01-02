@@ -14,7 +14,7 @@ def train_binary(df, question):
     if not re.search(r'fraud|classif|predict|roc.?auc|train.*model', q):
         return None
     aliases = {'class','target','label','is_fraud','fraud','fraudulent','isfraud','outcome'}
-    candidates = [c for c in df.columns if re.sub(r'[\\s-]+','_',str(c).lower().strip()) in aliases and df[c].nunique(dropna=True)==2]
+    candidates = [c for c in df.columns if re.sub(r'[\s-]+','_',str(c).lower().strip()) in aliases and df[c].nunique(dropna=True)==2]
     if len(candidates)!=1:
         return {'error':'Select a dataset with one identifiable binary target (e.g. Class or is_fraud). No model was trained.'}
     target=candidates[0]
