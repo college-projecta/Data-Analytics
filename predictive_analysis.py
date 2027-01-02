@@ -7,11 +7,12 @@ from sklearn.pipeline import make_pipeline
 from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import roc_auc_score, average_precision_score, confusion_matrix
+from sklearn.metrics import roc_auc_score, average_precision_score, confusion_matrix, roc_curve, precision_score, recall_score, f1_score
 
 def train_binary(df, question):
     q = (question or '').lower()
-    if not re.search(r'fraud|classif|predict|roc.?auc|train.*model', q):
+    fraud_target = any(re.sub(r'[\s-]+','_',str(c).lower().strip()) in {'is_fraud','fraud','fraudulent','isfraud'} and df[c].nunique(dropna=True)==2 for c in df.columns)
+    if not fraud_target and not re.search(r'fraud|classif|predict|roc.?auc|train.*model', q):
         return None
     aliases = {'class','target','label','is_fraud','fraud','fraudulent','isfraud','outcome'}
     candidates = [c for c in df.columns if re.sub(r'[\s-]+','_',str(c).lower().strip()) in aliases and df[c].nunique(dropna=True)==2]
@@ -44,11 +45,14 @@ def train_binary(df, question):
     tn,fp,fn,tp=confusion_matrix(yte,pred,labels=[0,1]).ravel()
     auc=float(roc_auc_score(yte,scores))
     ap=float(average_precision_score(yte,scores))
+    fpr,tpr,_=roc_curve(yte,scores)
+    indices=np.unique(np.linspace(0,len(fpr)-1,min(150,len(fpr))).astype(int))
     lines=[f'Binary classifier: logistic regression; target {target}; positive class {positive}.',
       f'Stratified holdout: {len(ytr):,} training and {len(yte):,} test rows; random seed 42. At most 20,000 rows used.',
       'Class imbalance: balanced class weights fitted on training data only; median imputation and scaling fitted on training data only.',
       f'Held-out ROC-AUC: {auc:.4f}; average precision: {ap:.4f}.',
       f'At threshold 0.5: TN={tn}, FP={fp}, FN={fn}, TP={tp}.',
+      f'Precision: {precision_score(yte,pred,zero_division=0):.4f}; recall: {recall_score(yte,pred,zero_division=0):.4f}; F1: {f1_score(yte,pred,zero_division=0):.4f}.',
       'Numeric predictors only. Random holdout may overestimate performance for time-dependent data; check leakage and validate on future data before use. Scores are not calibrated probabilities.']
-    return {'lines':lines,'auc':auc,'ap':ap,'target':str(target),'positive':str(positive),'columns':[str(c) for c in usable],
+    return {'roc':[[float(fpr[i]),float(tpr[i])] for i in indices], 'lines':lines,'auc':auc,'ap':ap,'target':str(target),'positive':str(positive),'columns':[str(c) for c in usable],
       'model':model,'features':usable}
