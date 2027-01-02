@@ -52,7 +52,7 @@ main{max-width:1080px;margin:auto;padding:24px}.hero,.panel{background:linear-gr
 @keyframes float{0%,100%{transform:rotateY(-25deg) rotateZ(-12deg) translateY(0)}50%{transform:rotateY(25deg) rotateZ(8deg) translateY(-12px)}}
 label{display:block;font-weight:600;margin:12px 0 5px}input,textarea{font:inherit;width:100%;max-width:100%;border-radius:12px;padding:13px;background:#11182e;color:white;border:1px solid #8177af;margin:8px 0}
 textarea{min-height:110px;resize:vertical}button,.download{display:inline-block;font:inherit;font-weight:700;border-radius:12px;padding:13px 22px;background:linear-gradient(120deg,#8c70f4,#5c4bc0);color:white;border:0;cursor:pointer;text-decoration:none;margin:10px 0;box-shadow:0 8px 22px #08081788}
-button:disabled{opacity:.6;cursor:wait}.panel h2{margin-top:0}.status{margin:12px 0;padding:12px;border-radius:12px;background:#151b35;color:#d8d1ff;white-space:pre-wrap}.secondary{background:#242c49;box-shadow:none;border:1px solid #696b91}.status.error{color:#ffc6c6;border:1px solid #b65a70}.status.success{color:#baf5d0;border:1px solid #478b71}
+button:disabled{opacity:.6;cursor:wait}.panel h2{margin-top:0}.status{margin:12px 0;padding:12px;border-radius:12px;background:#151b35;color:#d8d1ff;white-space:pre-wrap}.secondary{background:#242c49;box-shadow:none;border:1px solid #696b91}.progress-wrap{margin:10px 0;padding:12px;border-radius:12px;background:#11182e;border:1px solid #55517e}.progress-wrap progress{width:100%;height:14px;accent-color:#9a86ff}.progress-label{display:block;color:#d8d1ff;font-size:.92rem;margin-top:6px}.status.error{color:#ffc6c6;border:1px solid #b65a70}.status.success{color:#baf5d0;border:1px solid #478b71}
 .results{margin-top:22px}.result-block{background:#141b34;border:1px solid #4e4a79;border-radius:16px;padding:16px;margin:16px 0;overflow:hidden}
 .table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.92rem}th,td{border:1px solid #454368;padding:9px;text-align:left;white-space:nowrap}th{background:#2a2c51}img.chart{display:block;width:100%;max-width:760px;height:auto;margin:12px auto;border-radius:12px;background:white;padding:8px}
 .download-area{padding:18px;border:1px solid #4b8e70;border-radius:16px;background:#142b2b;margin-top:20px}.download-area p{color:#caf6dc}
@@ -65,6 +65,7 @@ button:disabled{opacity:.6;cursor:wait}.panel h2{margin-top:0}.status{margin:12p
 <label for="file">Choose a CSV, Excel, or ZIP file</label><input id="file" name="file" type="file" accept=".csv,.xlsx,.xls,.xlsm,.zip" required>
 <label for="question">What would you like to know? (optional)</label><textarea id="question" name="question" placeholder="Example: Show total sales by region, find the highest scoring class, or summarize the dataset."></textarea><label for="report_format">Download report as</label><select id="report_format" name="report_format"><option value="pdf" selected>PDF (default)</option><option value="docx">Word (.docx)</option></select>
 <p class="file-note">Original files are processed in memory only. ZIP upload analyzes every supported CSV/Excel file and puts each file's results in one combined report.</p>
+<div id="uploadProgress" class="progress-wrap" hidden><progress id="uploadProgressBar" max="100" value="0"></progress><span id="uploadProgressLabel" class="progress-label">Preparing upload…</span></div>
 <div class="actions"><button id="analyzeButton" type="submit">Analyze</button><button id="clearButton" class="secondary" type="button">Clear file</button></div>
 </form><div id="status" class="status" role="status" hidden></div>
 </section>
@@ -84,9 +85,38 @@ form.addEventListener('submit',async(event)=>{
  statusBox.hidden=false;statusBox.className='status';statusBox.textContent='Reading your file and analyzing the data…';
  results.hidden=true;
  try{
-  const response=await fetch('/analyze',{method:'POST',body:new FormData(form),headers:{'Accept':'application/json'}});
-  const payload=await response.json().catch(()=>({ok:false,error:'The server could not read this upload. Check the 20 MB limit and file format, then try again.'}));
-  if(!response.ok||!payload.ok)throw new Error(payload.error||'Analysis failed. Please check your file and try again.');
+  if(file.size > 20 * 1024 * 1024){
+   throw new Error('This file is larger than 20 MB. Please choose a smaller CSV, Excel, or ZIP file.');
+  }
+  const progressWrap=document.getElementById('uploadProgress');
+  const progressBar=document.getElementById('uploadProgressBar');
+  const progressLabel=document.getElementById('uploadProgressLabel');
+  progressWrap.hidden=false;progressBar.value=0;progressLabel.textContent='Uploading '+file.name+'…';
+  const payload=await new Promise((resolve,reject)=>{
+   const xhr=new XMLHttpRequest();
+   xhr.open('POST','/analyze',true);
+   xhr.setRequestHeader('Accept','application/json');
+   xhr.timeout=115000;
+   xhr.upload.addEventListener('progress',(progressEvent)=>{
+    if(progressEvent.lengthComputable){
+     const percent=Math.round((progressEvent.loaded/progressEvent.total)*100);
+     progressBar.value=percent;
+     progressLabel.textContent=percent<100?'Uploading file… '+percent+'%':'Upload complete. Analyzing data…';
+    }
+   });
+   xhr.addEventListener('load',()=>{
+    let result;
+    try{result=JSON.parse(xhr.responseText);}
+    catch(_error){reject(new Error('The server returned an unreadable response (HTTP '+xhr.status+'). Refresh the page and retry with a smaller file.'));return;}
+    if(xhr.status<200||xhr.status>=300||!result.ok){reject(new Error(result.error||'Analysis failed (HTTP '+xhr.status+'). Check the file and try again.'));return;}
+    resolve(result);
+   });
+   xhr.addEventListener('error',()=>reject(new Error('The upload connection was interrupted before the server returned a response. Check your internet connection, refresh the page, and retry. Files must be 20 MB or smaller.')));
+   xhr.addEventListener('timeout',()=>reject(new Error('The upload or analysis took longer than 115 seconds. Try a smaller file or split the ZIP into smaller parts.')));
+   xhr.addEventListener('abort',()=>reject(new Error('The upload was cancelled. Please try again.')));
+   xhr.send(new FormData(form));
+  });
+  progressLabel.textContent='Preparing your report…';
   document.getElementById('overview').textContent=payload.overview;
   const container=document.getElementById('resultBlocks');container.replaceChildren();
   for(const dataset of payload.datasets){
@@ -112,7 +142,7 @@ form.addEventListener('submit',async(event)=>{
   results.scrollIntoView({behavior:'smooth',block:'start'});
  }catch(error){
   statusBox.className='status error';statusBox.textContent=error.message;
- }finally{btn.disabled=false;btn.textContent='Analyze';}
+ }finally{document.getElementById('uploadProgress').hidden=true;btn.disabled=false;btn.textContent='Analyze';}
 });
 document.getElementById('clearButton').addEventListener('click',async()=>{
  const clearButton=document.getElementById('clearButton');
@@ -123,6 +153,8 @@ document.getElementById('clearButton').addEventListener('click',async()=>{
   const payload=await response.json().catch(()=>({ok:false}));
   if(!response.ok||!payload.ok)throw new Error(payload.error||'Could not clear this session. Refresh the page and try again.');
   form.reset();
+  document.getElementById('uploadProgress').hidden=true;
+  document.getElementById('uploadProgressBar').value=0;
   results.hidden=true;
   statusBox.hidden=true;
   statusBox.textContent='';
@@ -146,6 +178,12 @@ def clean_old_reports():
     while len(REPORT_CACHE) > MAX_CACHED_REPORTS or cache_size() > MAX_CACHED_REPORT_BYTES:
         oldest = min(REPORT_CACHE, key=lambda k: REPORT_CACHE[k]["created"])
         REPORT_CACHE.pop(oldest, None)
+
+@app.before_request
+def log_analysis_request():
+    if request.path == "/analyze":
+        app.logger.info("Analysis request received; content_length=%s", request.content_length)
+
 
 @app.get("/")
 def home():
