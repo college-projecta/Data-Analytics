@@ -176,6 +176,14 @@ form.addEventListener('submit',async(event)=>{
     else{
      const ul=document.createElement('ul');ul.className='finding-list';
      for(const line of m.lines){const li=document.createElement('li');li.textContent=line;ul.appendChild(li);}section.appendChild(ul);
+     const canvas=document.createElement('canvas');canvas.width=480;canvas.height=300;canvas.style.maxWidth='100%';canvas.setAttribute('aria-label','ROC curve, AUC '+m.auc.toFixed(4));section.appendChild(canvas);
+     const ctx=canvas.getContext('2d'), left=52, top=22, w=400, h=220;
+     ctx.fillStyle='#fff';ctx.fillRect(0,0,480,300);ctx.strokeStyle='#999';ctx.strokeRect(left,top,w,h);
+     ctx.fillStyle='#222';ctx.font='13px sans-serif';ctx.fillText('ROC curve (AUC '+m.auc.toFixed(4)+')',left,15);
+     ctx.fillText('False positive rate',left+130,282);ctx.fillText('True positive rate',4,top+12);
+     ctx.setLineDash([5,5]);ctx.beginPath();ctx.moveTo(left,top+h);ctx.lineTo(left+w,top);ctx.stroke();ctx.setLineDash([]);
+     ctx.strokeStyle='#5744c4';ctx.lineWidth=2;ctx.beginPath();m.roc.forEach((p,i)=>{const x=left+p[0]*w,y=top+h-p[1]*h;if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();
+     ctx.fillStyle='#222';ctx.fillText('0',left-10,top+h+15);ctx.fillText('1',left+w-4,top+h+15);
      const details=document.createElement('details'), summary=document.createElement('summary');summary.textContent='Score a new transaction';details.appendChild(summary);
      const fields=[];
      for(const col of m.columns){const label=document.createElement('label');label.textContent=col;const input=document.createElement('input');input.type='number';input.step='any';input.placeholder='Leave blank for median';label.appendChild(input);details.appendChild(label);fields.push(input);}
@@ -322,7 +330,7 @@ def analyze():
                     model_id = str(len(models))
                     models[model_id] = predictive
                     analysis["findings"] = predictive["lines"] + analysis["findings"]
-                    model_public = {"id": model_id, "columns": predictive["columns"], "lines": predictive["lines"]}
+                    model_public = {"id": model_id, "columns": predictive["columns"], "lines": predictive["lines"], "roc": predictive["roc"], "auc": predictive["auc"]}
             remaining_charts -= sum(len(group) for group in analysis["visuals"].values())
             analyzed.append((filename, df, analysis))
 
