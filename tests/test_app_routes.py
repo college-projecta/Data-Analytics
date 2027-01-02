@@ -146,3 +146,57 @@ def test_upload_stream_stays_in_memory():
     stream = request_obj._get_file_stream(1024, "text/csv", "test.csv", 1024)
     assert isinstance(stream, io.BytesIO)
     stream.close()
+
+
+def test_analyze_and_download_word_report(client):
+    token = csrf(client)
+    response = client.post(
+        "/analyze",
+        data={
+            "csrf_token": token,
+            "report_format": "docx",
+            "file": (io.BytesIO(b"region,sales\nEast,10\nWest,20\n"), "sales.csv"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["ok"] is True
+    assert payload["download_name"].endswith(".docx")
+    download = client.get(payload["download_url"])
+    assert download.status_code == 200
+    assert download.mimetype == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    assert download.data.startswith(b"PK")
+    with zipfile.ZipFile(io.BytesIO(download.data)) as docx:
+        assert "word/document.xml" in docx.namelist()
+
+
+def test_invalid_report_format_is_rejected(client):
+    token = csrf(client)
+    response = client.post(
+        "/analyze",
+        data={
+            "csrf_token": token,
+            "report_format": "html",
+            "file": (io.BytesIO(b"a,b\n1,2\n"), "data.csv"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 400
+    assert "choose pdf or word" in response.get_json()["error"].lower()
+
+
+def test_word_report_is_private_to_browser(client):
+    token = csrf(client)
+    response = client.post(
+        "/analyze",
+        data={
+            "csrf_token": token,
+            "report_format": "docx",
+            "file": (io.BytesIO(b"a,b\n1,2\n"), "private.csv"),
+        },
+        content_type="multipart/form-data",
+    )
+    url = response.get_json()["download_url"]
+    other_browser = webapp.app.test_client()
+    assert other_browser.get(url).status_code == 404
