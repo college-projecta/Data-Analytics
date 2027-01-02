@@ -11,6 +11,8 @@ import matplotlib.pyplot as plt
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, PageBreak
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import inch
+from docx import Document
+from docx.shared import Inches
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_UNZIPPED_BYTES = 100 * 1024 * 1024
@@ -255,6 +257,7 @@ def report_many(datasets, question):
         Paragraph("Requested analysis: " + escape(question or "Automatic analysis"), styles["Normal"]),
         Spacer(1, 12),
     ]
+    chart_count = 0
     for index, (filename, df, results) in enumerate(datasets):
         if index:
             story.append(PageBreak())
@@ -270,8 +273,61 @@ def report_many(datasets, question):
             story.append(Paragraph(escape(str(title)), styles["Heading2"]))
             for line in table.head(30).to_string().splitlines():
                 story.append(Paragraph(escape(line)[:180], styles["Code"]))
-            img = chart(table)
+            img = chart(table) if chart_count < 40 else None
             if img:
+                chart_count += 1
                 story.append(Image(BytesIO(img), width=6.2 * inch, height=3.1 * inch))
     SimpleDocTemplate(out, pagesize=(8.5 * inch, 11 * inch), title="Prism Data Analysis Report").build(story)
     return out.getvalue()
+
+
+def report_many_word(datasets, question):
+    """Build one Word report with a separate section for every analyzed spreadsheet."""
+    document = Document()
+    document.add_heading("Prism Data Analysis Report", 0)
+    document.add_paragraph(f"{len(datasets)} spreadsheet file(s) analyzed")
+    document.add_paragraph("Requested analysis: " + (question or "Automatic analysis"))
+    chart_count = 0
+
+    for index, (filename, df, results) in enumerate(datasets):
+        if index:
+            document.add_page_break()
+        document.add_heading(str(filename), level=1)
+        document.add_paragraph(
+            f"{len(df):,} rows | {len(df.columns)} columns | "
+            f"{int(df.isna().sum().sum()):,} missing cells"
+        )
+
+        document.add_heading("Dataset preview — first 5 rows", level=2)
+        preview = df.iloc[:5, :8]
+        if not preview.empty:
+            preview_table = document.add_table(rows=1, cols=len(preview.columns))
+            preview_table.style = "Light Shading Accent 1"
+            for col_index, column in enumerate(preview.columns):
+                preview_table.rows[0].cells[col_index].text = str(column)[:80]
+            for _, row in preview.iterrows():
+                cells = preview_table.add_row().cells
+                for col_index, value in enumerate(row.tolist()):
+                    cells[col_index].text = str(value)[:120]
+
+        for title, result_table in results:
+            document.add_heading(str(title), level=2)
+            display = result_table.head(30).iloc[:, :10]
+            if not display.empty:
+                result_doc_table = document.add_table(rows=1, cols=len(display.columns))
+                result_doc_table.style = "Light Shading Accent 1"
+                for col_index, column in enumerate(display.columns):
+                    result_doc_table.rows[0].cells[col_index].text = str(column)[:80]
+                for _, row in display.iterrows():
+                    cells = result_doc_table.add_row().cells
+                    for col_index, value in enumerate(row.tolist()):
+                        cells[col_index].text = str(value)[:120]
+
+            image_bytes = chart(result_table) if chart_count < 40 else None
+            if image_bytes:
+                chart_count += 1
+                document.add_picture(BytesIO(image_bytes), width=Inches(6.2))
+
+    output = BytesIO()
+    document.save(output)
+    return output.getvalue()
