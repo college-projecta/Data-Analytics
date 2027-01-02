@@ -20,7 +20,7 @@ class MemoryOnlyRequest(Request):
 app = Flask(__name__)
 app.request_class = MemoryOnlyRequest
 app.secret_key = os.environ.get("SESSION_SECRET") or os.urandom(32)
-app.config["MAX_CONTENT_LENGTH"] = 21 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = 101 * 1024 * 1024
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SECURE"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
@@ -62,7 +62,7 @@ button:disabled{opacity:.6;cursor:wait}.panel h2{margin-top:0}.status{margin:12p
 .file-note{font-size:.9rem;color:#c6c4de}@media(prefers-reduced-motion:reduce){.cube{animation:none}}
 </style></head><body><main>
 <section class="hero"><span class="cube">◈</span><h1>Prism Data Studio</h1><p>Upload. Analyze. Visualize. Turn your spreadsheet into a useful report.</p></section>
-<section class="panel"><h2>Analyze your data</h2><p class="muted">CSV, Excel, or ZIP • Maximum 20 MB • No account required</p>
+<section class="panel"><h2>Analyze your data</h2><p class="muted">CSV, Excel, or ZIP • Maximum 100 MB • No account required</p>
 <form id="analysisForm">
 <input type="hidden" name="csrf_token" id="csrfToken" value="{{ csrf_token }}">
 <label for="file">Choose a CSV, Excel, or ZIP file</label><input id="file" name="file" type="file" accept=".csv,.xlsx,.xls,.xlsm,.zip" required>
@@ -88,8 +88,8 @@ form.addEventListener('submit',async(event)=>{
  statusBox.hidden=false;statusBox.className='status';statusBox.textContent='Reading your file and analyzing the data…';
  results.hidden=true;
  try{
-  if(file.size > 20 * 1024 * 1024){
-   throw new Error('This file is larger than 20 MB. Please choose a smaller CSV, Excel, or ZIP file.');
+  if(file.size > 100 * 1024 * 1024){
+   throw new Error('This file is larger than 100 MB. Please choose a smaller CSV, Excel, or ZIP file.');
   }
   const progressWrap=document.getElementById('uploadProgress');
   const progressBar=document.getElementById('uploadProgressBar');
@@ -99,7 +99,7 @@ form.addEventListener('submit',async(event)=>{
    const xhr=new XMLHttpRequest();
    xhr.open('POST','/analyze',true);
    xhr.setRequestHeader('Accept','application/json');
-   xhr.timeout=115000;
+   xhr.timeout=175000;
    xhr.upload.addEventListener('progress',(progressEvent)=>{
     if(progressEvent.lengthComputable){
      const percent=Math.round((progressEvent.loaded/progressEvent.total)*100);
@@ -114,8 +114,8 @@ form.addEventListener('submit',async(event)=>{
     if(xhr.status<200||xhr.status>=300||!result.ok){reject(new Error(result.error||'Analysis failed (HTTP '+xhr.status+'). Check the file and try again.'));return;}
     resolve(result);
    });
-   xhr.addEventListener('error',()=>reject(new Error('The upload connection was interrupted before the server returned a response. Check your internet connection, refresh the page, and retry. Files must be 20 MB or smaller.')));
-   xhr.addEventListener('timeout',()=>reject(new Error('The upload or analysis took longer than 115 seconds. Try a smaller file or split the ZIP into smaller parts.')));
+   xhr.addEventListener('error',()=>reject(new Error('The upload connection was interrupted before the server returned a response. Check your internet connection, refresh the page, and retry. Files must be 100 MB or smaller.')));
+   xhr.addEventListener('timeout',()=>reject(new Error('The upload or analysis took longer than 175 seconds. Try a smaller file or split the ZIP into smaller parts.')));
    xhr.addEventListener('abort',()=>reject(new Error('The upload was cancelled. Please try again.')));
    xhr.send(new FormData(form));
   });
@@ -282,7 +282,7 @@ def clear():
 
 @app.errorhandler(413)
 def upload_too_large(_error):
-    return jsonify(ok=False, error="Upload is too large. Maximum file size is 20 MB."), 413
+    return jsonify(ok=False, error="Upload is too large. Maximum file size is 100 MB."), 413
 
 @app.post("/analyze")
 def analyze():
